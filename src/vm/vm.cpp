@@ -417,7 +417,7 @@ InterpretResult VM::runLoop(size_t baseFrames) {
                 switch (next) {
                     case OpCode::OP_CONSTANT: case OpCode::OP_DEFINE_GLOBAL: case OpCode::OP_GET_GLOBAL: case OpCode::OP_SET_GLOBAL:
                     case OpCode::OP_CLOSURE: case OpCode::OP_GET_PROPERTY: case OpCode::OP_SET_PROPERTY: case OpCode::OP_CLASS:
-                    case OpCode::OP_METHOD: case OpCode::OP_GET_SUPER: case OpCode::OP_IMPORT:
+                    case OpCode::OP_METHOD: case OpCode::OP_STATIC_METHOD: case OpCode::OP_GET_SUPER: case OpCode::OP_IMPORT:
                         wideOperand = true;
                         break;
                     default:
@@ -923,10 +923,24 @@ InterpretResult VM::runLoop(size_t baseFrames) {
                     }
                     auto method = instance->klass->findMethod(name);
                     if (!method) {
-                        runtimeError("Undefined property '" + name + "'.");
+                        if (instance->klass->findStaticMethod(name)) {
+                            runtimeError("Can't access static method '" + name + "' through an instance; use " + instance->klass->name + "." + name + ".");
+                        } else {
+                            runtimeError("Undefined property '" + name + "'.");
+                        }
                         return InterpretResult::RUNTIME_ERROR;
                     }
                     push(VMValue{std::make_shared<VMBoundMethod>(object, method)});
+                    break;
+                }
+                if (isVMClass(object)) {
+                    // Class.name reads a static method: the closure itself, called with no receiver.
+                    auto method = asVMClass(object)->findStaticMethod(name);
+                    if (!method) {
+                        runtimeError("Undefined static method '" + name + "'.");
+                        return InterpretResult::RUNTIME_ERROR;
+                    }
+                    push(VMValue{method});
                     break;
                 }
                 if (isVMArray(object)) {
@@ -958,7 +972,7 @@ InterpretResult VM::runLoop(size_t baseFrames) {
                     push(found->second);
                     break;
                 }
-                runtimeError("Only instances, arrays, maps, and modules have properties.");
+                runtimeError("Only instances, classes, arrays, maps, and modules have properties.");
                 return InterpretResult::RUNTIME_ERROR;
             }
             case OpCode::OP_IMPORT: {
@@ -1028,6 +1042,13 @@ InterpretResult VM::runLoop(size_t baseFrames) {
                 std::string name = asVMString(readConstant());
                 // [.. class closure]
                 asVMClass(peekStack(1))->methods[name] = asVMClosure(peekStack(0));
+                pop();
+                break;
+            }
+            case OpCode::OP_STATIC_METHOD: {
+                std::string name = asVMString(readConstant());
+                // [.. class closure]
+                asVMClass(peekStack(1))->staticMethods[name] = asVMClosure(peekStack(0));
                 pop();
                 break;
             }

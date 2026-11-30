@@ -257,6 +257,9 @@ void ASTPrinter::visitClassStmt(ClassStmt& stmt) {
     for (auto& method : stmt.methods) {
         out << "(method " << method->name.lexeme << ") ";
     }
+    for (auto& method : stmt.staticMethods) {
+        out << "(static " << method->name.lexeme << ") ";
+    }
     out << ")";
     result = out.str();
 }

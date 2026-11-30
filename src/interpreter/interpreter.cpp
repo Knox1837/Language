@@ -309,8 +309,17 @@ void Interpreter::visitGetExpr(Get& expr) {
         result = std::get<std::shared_ptr<ModuleObject>>(object)->get(expr.name);
         return;
     }
+    if (std::holds_alternative<std::shared_ptr<Callable>>(object)) {
+        // Class.name reads a static method (a plain function value; an instance's own methods are not reachable this way).
+        if (auto klass = std::dynamic_pointer_cast<LoxClass>(std::get<std::shared_ptr<Callable>>(object))) {
+            auto method = klass->findStaticMethod(expr.name.lexeme);
+            if (!method) throw RuntimeError(expr.name, "Undefined static method '" + expr.name.lexeme + "'.");
+            result = Value{std::static_pointer_cast<Callable>(method)};
+            return;
+        }
+    }
 
-    throw RuntimeError(expr.name, "Only instances, arrays, maps, and modules have properties.");
+    throw RuntimeError(expr.name, "Only instances, classes, arrays, maps, and modules have properties.");
 }
 
 void Interpreter::visitSetExpr(Set& expr) {
@@ -593,7 +602,13 @@ void Interpreter::visitClassStmt(ClassStmt& stmt) {
         methods[methodDecl->name.lexeme] = function;
     }
 
-    auto klass = std::make_shared<LoxClass>(stmt.name.lexeme, superclass, std::move(methods));
+    // Static methods are plain functions: no `this` is ever bound for them (and the parser rejects `this`/`super` in their bodies).
+    std::unordered_map<std::string, std::shared_ptr<UserFunction>> staticMethods;
+    for (auto& methodDecl : stmt.staticMethods) {
+        staticMethods[methodDecl->name.lexeme] = std::make_shared<UserFunction>(methodDecl.get(), methodEnv, false);
+    }
+
+    auto klass = std::make_shared<LoxClass>(stmt.name.lexeme, superclass, std::move(methods), std::move(staticMethods));
     environment->assign(stmt.name, Value{klass});
 }
 

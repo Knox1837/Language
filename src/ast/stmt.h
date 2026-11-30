@@ -142,8 +142,10 @@ struct ClassStmt : Stmt {
     Token name;
     ExprPtr superclass; // nullptr if no "< Superclass" clause; always a Variable expr, resolved at runtime
     std::vector<std::unique_ptr<FunctionStmt>> methods;
-    ClassStmt(Token name, ExprPtr superclass, std::vector<std::unique_ptr<FunctionStmt>> methods)
-        : name(std::move(name)), superclass(std::move(superclass)), methods(std::move(methods)) {}
+    std::vector<std::unique_ptr<FunctionStmt>> staticMethods; // `static name(...) { }`: called on the class itself (Name.method()), with no `this`
+    ClassStmt(Token name, ExprPtr superclass, std::vector<std::unique_ptr<FunctionStmt>> methods,
+              std::vector<std::unique_ptr<FunctionStmt>> staticMethods)
+        : name(std::move(name)), superclass(std::move(superclass)), methods(std::move(methods)), staticMethods(std::move(staticMethods)) {}
     void accept(StmtVisitor& visitor) override { visitor.visitClassStmt(*this); }
 };
 

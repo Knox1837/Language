@@ -169,6 +169,8 @@ void Compiler::classDeclaration() {
     defineVariable(nameConstant);
 
     classStack.push_back(false);
+    bool outerInStatic = inStaticMethod;
+    inStaticMethod = false; // a class declared inside a static method has ordinary methods of its own
 
     if (match(TokenType::LESS)) {
         consume(TokenType::IDENTIFIER, "Expect superclass name.");
@@ -189,15 +191,35 @@ void Compiler::classDeclaration() {
     namedVariable(className, false); // the class itself, kept on the stack while the methods are attached to it
     consume(TokenType::LEFT_BRACE, "Expect '{' before class body.");
     while (!check(TokenType::RIGHT_BRACE) && !isAtEnd()) {
-        method();
+        if (match(TokenType::STATIC)) {
+            staticMethod();
+        } else {
+            method();
+        }
     }
     consume(TokenType::RIGHT_BRACE, "Expect '}' after class body.");
     emitByte(OpCode::OP_POP); // the class
+    inStaticMethod = outerInStatic;
 
     if (classStack.back()) {
         endScope(); // discards (or closes, if a method captured it) the hidden `super` local
     }
     classStack.pop_back();
+}
+
+void Compiler::staticMethod() {
+    consume(TokenType::IDENTIFIER, "Expect method name.");
+    Token name = previous();
+    size_t nameConstant = identifierConstant(name);
+    if (name.lexeme == "init") errorAt(name, "A static method can't be named 'init'.");
+
+    // An ordinary function (slot 0 is the callee, not `this`): it is called as Class.name(...), with no receiver.
+    bool outer = inStaticMethod;
+    inStaticMethod = true;
+    functionBody(name.lexeme, FunctionType::FUNCTION, "method"); // leaves the new closure on the stack
+    inStaticMethod = outer;
+
+    emitConstantOp(OpCode::OP_STATIC_METHOD, nameConstant);
 }
 
 void Compiler::method() {
@@ -954,6 +976,10 @@ void Compiler::call(bool) {
 }
 
 void Compiler::thisExpr(bool) {
+    if (inStaticMethod) {
+        errorAt(previous(), "Can't use 'this' in a static method.");
+        return;
+    }
     if (classStack.empty()) {
         // The tree-walker only finds this out at run time ("Undefined variable 'this'."); the VM can tell from the source text alone.
         errorAt(previous(), "Can't use 'this' outside of a class.");
@@ -964,7 +990,9 @@ void Compiler::thisExpr(bool) {
 
 void Compiler::superExpr(bool) {
     Token keyword = previous();
-    if (classStack.empty()) {
+    if (inStaticMethod) {
+        errorAt(keyword, "Can't use 'super' in a static method.");
+    } else if (classStack.empty()) {
         errorAt(keyword, "Can't use 'super' outside of a class.");
     } else if (!classStack.back()) {
         errorAt(keyword, "Can't use 'super' in a class with no superclass.");

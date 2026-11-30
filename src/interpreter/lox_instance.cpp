@@ -16,6 +16,9 @@ Value LoxInstance::get(const Token& name) {
         return method->bind(shared_from_this());
     }
 
+    if (klass->findStaticMethod(name.lexeme)) {
+        throw RuntimeError(name, "Can't access static method '" + name.lexeme + "' through an instance; use " + klass->name + "." + name.lexeme + ".");
+    }
     throw RuntimeError(name, "Undefined property '" + name.lexeme + "'.");
 }
 

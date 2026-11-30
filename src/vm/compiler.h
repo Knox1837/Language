@@ -68,6 +68,7 @@ private:
 
     // One entry per class declaration currently being compiled (innermost last); the flag says whether that class has a superclass.
     std::vector<bool> classStack;
+    bool inStaticMethod = false; // compiling a `static` method body (or a function nested in one): `this` and `super` mean nothing there
     FunctionState& current_() { return functionStack.back(); } // the function currently being compiled into
     Chunk& currentChunk() { return current_().function->chunk; }
 
@@ -110,6 +111,7 @@ private:
     void functionDeclaration();
     void classDeclaration();
     void importDeclaration(); // import "path" as name;  ->  OP_IMPORT, then the alias is defined like a `var`
+    void staticMethod(); // `static` already consumed: name "(" params ")" "{" body "}", then OP_STATIC_METHOD
     void method();      // one method inside a class body: name "(" params ")" "{" body "}", then OP_METHOD
     void functionBody(const std::string& name, FunctionType type = FunctionType::FUNCTION, const std::string& kind = "function", bool anonymous = false); // parses "(" params ")" "{" body "}" into a NEW FunctionState; `kind` only words the error messages, and `anonymous` (a function expression) words the missing-"(" message
     void emitReturn();  // the implicit return at the end of a body: `this` for an initializer, nil for everything else

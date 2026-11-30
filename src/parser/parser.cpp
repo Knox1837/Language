@@ -92,13 +92,22 @@ StmtPtr Parser::classDeclaration() {
 
     consume(TokenType::LEFT_BRACE, "Expect '{' before class body.");
 
+    DepthGuard notStatic(staticDepth, 0); // a class declared inside a static method has ordinary methods of its own
     std::vector<std::unique_ptr<FunctionStmt>> methods;
+    std::vector<std::unique_ptr<FunctionStmt>> staticMethods;
     while (!check(TokenType::RIGHT_BRACE) && !isAtEnd()) {
-        methods.push_back(functionBody("method"));
+        if (match({TokenType::STATIC})) {
+            DepthGuard inStatic(staticDepth, 1);
+            auto method = functionBody("method");
+            if (method->name.lexeme == "init") error(method->name, "A static method can't be named 'init'."); // reported, not thrown
+            staticMethods.push_back(std::move(method));
+        } else {
+            methods.push_back(functionBody("method"));
+        }
     }
 
     consume(TokenType::RIGHT_BRACE, "Expect '}' after class body.");
-    return std::make_unique<ClassStmt>(std::move(name), std::move(superclass), std::move(methods));
+    return std::make_unique<ClassStmt>(std::move(name), std::move(superclass), std::move(methods), std::move(staticMethods));
 }
 
 std::unique_ptr<FunctionStmt> Parser::functionBody(const std::string& kind) {
@@ -638,11 +647,15 @@ ExprPtr Parser::primary() {
     if (match({TokenType::FALSE})) return std::make_unique<Literal>(LiteralValue{false});
     if (match({TokenType::TRUE})) return std::make_unique<Literal>(LiteralValue{true});
     if (match({TokenType::NIL})) return std::make_unique<Literal>(LiteralValue{std::monostate{}});
-    if (match({TokenType::THIS})) return std::make_unique<This>(previous());
+    if (match({TokenType::THIS})) {
+        if (staticDepth > 0) error(previous(), "Can't use 'this' in a static method."); // reported, not thrown
+        return std::make_unique<This>(previous());
+    }
     if (match({TokenType::DEF})) return functionExpression();
 
     if (match({TokenType::SUPER})) {
         Token keyword = previous();
+        if (staticDepth > 0) error(keyword, "Can't use 'super' in a static method."); // reported, not thrown
         consume(TokenType::DOT, "Expect '.' after 'super'.");
         Token method = consume(TokenType::IDENTIFIER, "Expect superclass method name.");
         return std::make_unique<Super>(std::move(keyword), std::move(method));

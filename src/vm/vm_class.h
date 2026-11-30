@@ -13,6 +13,7 @@ public:
     std::string name;
     std::shared_ptr<VMClass> superclass; // nullptr when declared without "< Superclass"
     std::unordered_map<std::string, std::shared_ptr<VMClosure>> methods;
+    std::unordered_map<std::string, std::shared_ptr<VMClosure>> staticMethods; // `static` methods: read off the class itself (Name.method), never bound to an instance
 
     explicit VMClass(std::string name) : name(std::move(name)) {}
 
@@ -26,13 +27,24 @@ public:
         return nullptr;
     }
 
+    // Same walk up the chain, for the static methods (a subclass inherits its parent's).
+    std::shared_ptr<VMClosure> findStaticMethod(const std::string& methodName) const {
+        for (const VMClass* klass = this; klass != nullptr; klass = klass->superclass.get()) {
+            auto found = klass->staticMethods.find(methodName);
+            if (found != klass->staticMethods.end()) return found->second;
+        }
+        return nullptr;
+    }
+
     void traceChildren(const GCVisitor& visit) const override {
         if (superclass) visit(superclass.get());
         for (const auto& method : methods) visit(method.second.get());
+        for (const auto& method : staticMethods) visit(method.second.get());
     }
     void dropChildren() override {
         superclass.reset();
         methods.clear();
+        staticMethods.clear();
     }
 };
 

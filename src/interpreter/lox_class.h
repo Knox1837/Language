@@ -12,10 +12,14 @@ public:
     std::string name;
 
     LoxClass(std::string name, std::shared_ptr<LoxClass> superclass,
-             std::unordered_map<std::string, std::shared_ptr<UserFunction>> methods);
+             std::unordered_map<std::string, std::shared_ptr<UserFunction>> methods,
+             std::unordered_map<std::string, std::shared_ptr<UserFunction>> staticMethods = {});
 
     // Looks up a method by name, checking this class first, then walking up the superclass chain if not found locally.
     std::shared_ptr<UserFunction> findMethod(const std::string& methodName);
+
+    // Same walk up the superclass chain, for the `static` methods (called on the class, never bound to an instance).
+    std::shared_ptr<UserFunction> findStaticMethod(const std::string& methodName);
 
     int arity() const override;   // arity of init() if defined, else 0
     int maxArity() const override; // most init() accepts, else 0
@@ -25,4 +29,5 @@ public:
 private:
     std::shared_ptr<LoxClass> superclass; // nullptr if this class has no "< Superclass" clause
     std::unordered_map<std::string, std::shared_ptr<UserFunction>> methods;
+    std::unordered_map<std::string, std::shared_ptr<UserFunction>> staticMethods;
 };
