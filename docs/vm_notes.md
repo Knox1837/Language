@@ -1769,3 +1769,37 @@ an array of the extra arguments. It has no default and must come last.
 - **Not done.** A spread call `f(...items)` would need a new call form (and, in
   the VM, an opcode that pushes an array's elements as arguments). The parser
   rejects the `...` there with `Expect expression.`
+
+## Design note: static methods
+
+`static name(params) { ... }` inside a class body defines a method that is read
+off the CLASS (`Name.method`), not off an instance. `static` is a new reserved
+word (`STATIC`).
+
+- **Parser / tree-walker.** `ClassStmt::staticMethods` is a second list next to
+  `methods`. `LoxClass` keeps a second map and `findStaticMethod`, which walks
+  the superclass chain like `findMethod`, so subclasses inherit and can
+  override. `visitClassStmt` wraps each one in a `UserFunction` with the same
+  closure the instance methods get but no `bind`, so there is never a `this`.
+  `visitGetExpr` now accepts a class on the left of `.`: it returns the static
+  method as a plain callable value, or `Undefined static method 'x'.`
+  `LoxInstance::get` says `Can't access static method 'x' through an
+  instance; use Name.x.` when the name exists only as a static method.
+- **`this` / `super` in a static method.** The parser keeps `staticDepth`
+  (1 while parsing a static body, including nested functions; reset to 0 for a
+  class declared inside one) and reports `Can't use 'this' in a static
+  method.` / `... 'super' ...`; the compiler does the same with an
+  `inStaticMethod` flag. Without that check `this` would be a late "Undefined
+  variable" at run time in the tree-walker, and in the VM a stray global lookup.
+- **VM.** `VMClass::staticMethods` and `findStaticMethod`, traced and dropped by
+  the cycle collector next to `methods`. The compiler compiles a static method
+  as an ordinary `FunctionType::FUNCTION` (slot 0 is the callee, not `this`)
+  and emits the new `OP_STATIC_METHOD` (stack `[.. class closure]`, like
+  `OP_METHOD`; it is also in `OP_WIDE`'s list of constant-operand instructions).
+  `OP_GET_PROPERTY` on a class pushes the closure itself, so `OP_CALL` runs it
+  with no receiver, and a stored `var f = Name.method` works.
+- **Changed message.** `Only instances, arrays, maps, and modules have
+  properties.` now reads `Only instances, classes, arrays, maps, and modules
+  have properties.` in both engines.
+- **Not done.** Static fields (`Name.x = 1`), `super.method()` reaching a
+  parent's static method, and getters/setters.

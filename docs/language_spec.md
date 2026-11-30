@@ -47,10 +47,11 @@ and       else      false     for       if        nil
 or        print     return    true      var       while     def
 class     this      super     import    as        break     continue
 in        try       catch     switch    case      default
+static
 ```
 
-`in`, `try`, `catch`, `finally`, `switch`, `case` and `default` are reserved, so they can no
-longer be used as variable or function names.
+`in`, `try`, `catch`, `finally`, `switch`, `case`, `default` and `static` are reserved, so they
+can no longer be used as variable or function names.
 
 ## Data types
 
@@ -180,7 +181,8 @@ Because `--` is now one token, `x--1` no longer means `x - -1`; put a space
 program     -> declaration* EOF
 declaration -> importDecl | classDecl | funDecl | varDecl | statement
 importDecl  -> "import" STRING "as" IDENTIFIER ";"
-classDecl   -> "class" IDENTIFIER ( "<" IDENTIFIER )? "{" method* "}"
+classDecl   -> "class" IDENTIFIER ( "<" IDENTIFIER )? "{" member* "}"
+member      -> "static"? method
 method      -> IDENTIFIER "(" parameters? ")" block
 funDecl     -> "def" IDENTIFIER "(" parameters? ")" block
 funExpr     -> "def" "(" parameters? ")" block
@@ -585,6 +587,42 @@ print c.increment(); // 2
   assignment (`this.count = 0`), same as Python's `self.x = ...`.
 - Each instance has independent state; separate `Counter()` calls don't
   share fields.
+
+## Static methods
+
+A method marked `static` belongs to the class itself: you call it on the class,
+with no instance.
+
+```
+class MathUtil {
+    static square(x) { return x * x; }
+    static sum(...nums) { /* ... */ }
+}
+print MathUtil.square(7);     // 49
+var sq = MathUtil.square;     // an ordinary function value
+print sq(5);                  // 25
+```
+
+- **No `this`, no `super`.** A static method has no instance, so using `this`
+  or `super` in its body (or in a function nested in it) is a syntax error:
+  `Can't use 'this' in a static method.` A static method can call the class by
+  name (`Counter(n)`, `MathUtil.square(x)`), like any other code.
+- **It takes everything a function takes:** default parameters, a rest
+  parameter, closures.
+- **Static and instance methods are separate.** A class can have both
+  `static created()` and `created()`: `Counter.created()` finds the static one,
+  `Counter(1).created()` the instance one. `Counter.get` (an instance method) is
+  `Undefined static method 'get'.`
+- **Not through an instance.** `Counter(1).make(1)` for a static `make` is the
+  error `Can't access static method 'make' through an instance; use
+  Counter.make.`
+- **Inherited and overridable.** A subclass inherits its parent's static methods
+  (`Derived.hello()` finds `Base.hello`) and can define one with the same name
+  to override it. `super` cannot be used to reach the parent's static version;
+  call it by the class name (`Base.hello()`).
+- **A static method cannot be named `init`:** `A static method can't be named
+  'init'.` There are no static fields yet (`Counter.x = 1` is `Only instances
+  have fields.`).
 
 ## Inheritance
 
