@@ -1,0 +1,5 @@
+switch (1) {
+    default: print "d";
+    case 1: print "one";
+}
+print "after";

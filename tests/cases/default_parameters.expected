@@ -1,0 +1,29 @@
+== stdout
+123
+156
+159
+[1]
+[1]
+[7, 1]
+nil
+nil
+10
+20
+4
+2
+5
+0
+6
+15
+2
+4
+[10, 20, 30]
+[1, 2, 3]
+99
+Expected 1 to 3 arguments but got 0.
+Expected 1 to 3 arguments but got 4.
+Expected 0 or 1 arguments but got 2.
+Expected 1 or 2 arguments but got 0.
+Expected 1 or 2 arguments but got 3.
+Expected 2 arguments but got 1.
+1

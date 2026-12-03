@@ -1,0 +1,7 @@
+== tree stdout
+after
+== tree stderr
+[line 1] Error at 'b': A parameter without a default can't follow one with a default.
+== vm stderr
+[line 1] Compile error at 'b': A parameter without a default can't follow one with a default.
+== vm exit 65

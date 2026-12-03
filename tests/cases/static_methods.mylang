@@ -1,0 +1,51 @@
+// Static methods: called on the class itself, with no `this`.
+class MathUtil {
+    static square(x) { return x * x; }
+    static add(a, b = 10) { return a + b; }
+    static sum(...nums) {
+        var total = 0;
+        for (var n in nums) total = total + n;
+        return total;
+    }
+    static twice(x) { return MathUtil.square(x) * 2; }
+}
+print MathUtil.square(7);
+print MathUtil.add(1);
+print MathUtil.add(1, 2);
+print MathUtil.sum(1, 2, 3);
+print MathUtil.twice(3);
+
+// a static method is an ordinary value
+var sq = MathUtil.square;
+print sq(5);
+
+// static and instance methods are separate, even with the same name
+class Counter {
+    init(n) { this.n = n; }
+    static created() { return "static"; }
+    created() { return "instance"; }
+    static make(n) { return Counter(n); }
+    get() { return this.n; }
+}
+print Counter.created();
+print Counter(1).created();
+print Counter.make(9).get();
+
+// subclasses inherit static methods and can override them
+class Base { static hello() { return "hello from Base"; } }
+class Derived < Base { static own() { return "own"; } }
+class Override < Base { static hello() { return "overridden"; } }
+print Derived.hello();
+print Derived.own();
+print Override.hello();
+print Base.hello();
+
+// a function inside a static method keeps working
+class Util { static adder(n) { return def(x) { return x + n; }; } }
+print Util.adder(5)(10);
+
+// errors
+try { Counter.nothing(); } catch (e) { print e; }
+try { Counter(1).make(1); } catch (e) { print e; }
+try { print Counter.get; } catch (e) { print e; }
+try { MathUtil.square(); } catch (e) { print e; }

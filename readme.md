@@ -66,6 +66,32 @@ cmake --build build
 The source files are listed explicitly in `CMakeLists.txt`: when you add a
 `.cpp` file, add it there too and re-run `cmake -B build`.
 
+## Test
+
+```bash
+python tests/run_tests.py
+```
+
+Runs every program in `tests/cases/` on both engines and compares stdout, stderr
+and the exit code with the `.expected` file next to it (it finds `mylang.exe` in
+the repo root or `build/Release`; pass `--exe PATH` for another build, for
+example a sanitizer build). `python tests/run_tests.py --update` rewrites the
+expected files from the current output: read `git diff tests/` before committing
+it, so a bug is not saved as the expected result. See the top of
+`tests/run_tests.py` for the `.expected` format.
+
+To run the suite under the sanitizers (g++/clang, Linux or Git Bash), build a
+second executable and point the runner at it:
+```bash
+g++ -std=c++17 -O1 -g -fsanitize=address,undefined -Isrc $(find src -name '*.cpp') -o mylang_asan
+ASAN_OPTIONS=detect_leaks=0 python tests/run_tests.py --exe ./mylang_asan
+```
+Add `-DMYLANG_GC_STRESS` to the compile line to make the VM collect garbage
+before every instruction. Leak checking is off here because the tree-walker
+frees reference cycles (a closure stored in the scope it captures) only
+through the VM's cycle collector; run `--engine vm` with
+`ASAN_OPTIONS=detect_leaks=1` to leak-check the VM.
+
 ## Run
 
 **Tree-walking interpreter (default):**

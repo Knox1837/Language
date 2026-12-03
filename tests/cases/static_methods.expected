@@ -1,0 +1,19 @@
+== stdout
+49
+11
+3
+6
+18
+25
+static
+instance
+9
+hello from Base
+own
+overridden
+hello from Base
+15
+Undefined static method 'nothing'.
+Can't access static method 'make' through an instance; use Counter.make.
+Undefined static method 'get'.
+Expected 1 arguments but got 0.

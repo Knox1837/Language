@@ -1,0 +1,44 @@
+def f(a, b = 2, c = a + b) { return a * 100 + b * 10 + c; }
+print f(1);
+print f(1, 5);
+print f(1, 5, 9);
+def g(x = []) { push(x, 1); return x; }
+print g();
+print g();                         // a fresh array each call
+print g([7]);
+def h(n = nil) { return n; }
+print h();
+print h(nil);
+var base = 10;
+def k(a = base) { return a; }
+print k();
+base = 20;
+print k();                         // evaluated at each call, so it sees the new value
+var fns = def(x, y = 3) { return x + y; };
+print fns(1);
+print fns(1, 1);
+class P {
+  init(x, y = 0) { this.x = x; this.y = y; }
+  sum(extra = 1) { return this.x + this.y + extra; }
+}
+var p = P(5);
+print p.x;
+print p.y;
+print p.sum();
+print p.sum(10);
+print P(1, 2).y;
+def outer(a, b = def() { return a; }) { return b(); }
+print outer(4);
+print map([1, 2, 3], def(v, scale = 10) { return v * scale; });
+print sort([3, 1, 2], def(a, b, flip = 1) { return (a - b) * flip; });
+def shadow(a = a) { return a; }
+var a = 99;
+print shadow();
+try { f(); } catch (e) { print e; }
+try { f(1, 2, 3, 4); } catch (e) { print e; }
+try { g(1, 2); } catch (e) { print e; }
+try { P(); } catch (e) { print e; }
+try { P(1, 2, 3); } catch (e) { print e; }
+try { map([1], def(v, w) { return v; }); } catch (e) { print e; }
+def one(x = 1) { return x; }
+print one(1);

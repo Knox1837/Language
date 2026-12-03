@@ -1,0 +1,7 @@
+== tree stdout
+after
+== tree stderr
+[line 2] Error at 'continue': Can't use 'continue' outside of a loop.
+== vm stderr
+[line 2] Compile error at 'continue': Can't use 'continue' outside of a loop.
+== vm exit 65

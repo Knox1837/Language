@@ -1,0 +1,19 @@
+def f(n) { if (n > 0) { return n * 2; } return; }
+print f(2);
+print f(0);
+class P {
+    init(x) { this.x = x; return; }
+    get(extra) { return this.x + extra; }
+}
+print P(5).get(1);
+var g = def(a) { return a + 1; };
+print g(1);
+for (var i = 0; i < 2; i++) {
+    def inner() { return i; }
+    print inner();
+}
+def label(n) {
+    switch (n) { case 1: return "one"; default: return "other"; }
+}
+print label(1);
+print label(2);

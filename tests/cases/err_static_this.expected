@@ -1,0 +1,7 @@
+== tree stdout
+after
+== tree stderr
+[line 2] Error at 'this': Can't use 'this' in a static method.
+== vm stderr
+[line 2] Compile error at 'this': Can't use 'this' in a static method.
+== vm exit 65

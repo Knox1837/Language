@@ -34,7 +34,7 @@ compile_commands.json
 Thumbs.db
 
 # Test scripts
-test/
+local_test/
 
 # Benchmark results
 bench/results.md

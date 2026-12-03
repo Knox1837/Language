@@ -1,0 +1,7 @@
+== tree stdout
+after
+== tree stderr
+[line 1] Error at ',': A rest parameter must be the last parameter.
+== vm stderr
+[line 1] Compile error at ',': A rest parameter must be the last parameter.
+== vm exit 65

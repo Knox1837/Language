@@ -1,0 +1,8 @@
+== tree stdout
+one
+after
+== tree stderr
+[line 3] Error at 'case': 'default' must be the last clause in a switch.
+== vm stderr
+[line 3] Compile error at 'case': 'default' must be the last clause in a switch.
+== vm exit 65

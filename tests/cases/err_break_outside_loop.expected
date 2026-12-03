@@ -1,0 +1,8 @@
+== tree stdout
+before
+after
+== tree stderr
+[line 2] Error at 'break': Can't use 'break' outside of a loop or switch.
+== vm stderr
+[line 2] Compile error at 'break': Can't use 'break' outside of a loop or switch.
+== vm exit 65

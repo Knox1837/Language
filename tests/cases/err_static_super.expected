@@ -1,0 +1,7 @@
+== tree stdout
+after
+== tree stderr
+[line 3] Error at 'super': Can't use 'super' in a static method.
+== vm stderr
+[line 3] Compile error at 'super': Can't use 'super' in a static method.
+== vm exit 65

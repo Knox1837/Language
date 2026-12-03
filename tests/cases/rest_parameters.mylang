@@ -1,0 +1,52 @@
+// Rest parameters: def f(a, ...rest) collects the extra arguments into an array.
+def count(...items) { return length(items); }
+print count();
+print count(1);
+print count(1, 2, 3);
+
+def first(a, ...rest) { return [a, rest]; }
+print first(1);
+print first(1, 2, 3);
+
+def log(label, sep = "-", ...parts) { return [label, sep, parts]; }
+print log("a");
+print log("a", "+");
+print log("a", "+", 1, 2);
+
+// every call gets a new array
+def collect(...xs) { push(xs, 99); return xs; }
+print collect(1);
+print collect(1);
+
+// the rest array is an ordinary array
+def sum(...nums) {
+    var total = 0;
+    for (var n in nums) total = total + n;
+    return total;
+}
+print sum();
+print sum(1, 2, 3, 4);
+
+// methods, init and function expressions
+class Bag {
+    init(...items) { this.items = items; }
+    add(first, ...more) { return 1 + length(more); }
+}
+print Bag(1, 2, 3).items;
+print Bag().items;
+print Bag(7).add(1, 2, 3);
+var f = def(a, ...r) { return length(r); };
+print f(1);
+print f(1, 2, 3);
+
+// callbacks may take a rest parameter
+print map([1, 2], def(v, ...extra) { return v * 10 + length(extra); });
+
+// defaults and a rest parameter together
+def pad(n, fill = n * 2, ...tail) { return [n, fill, length(tail)]; }
+print pad(1);
+print pad(1, 5, 0, 0);
+
+// too few arguments
+try { first(); } catch (e) { print e; }
+try { log(); } catch (e) { print e; }

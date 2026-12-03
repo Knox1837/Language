@@ -1,0 +1,11 @@
+== tree stdout
+1
+2
+== tree stderr
+[line 2] Number literal is out of range.
+[line 2] Error at ';': Expect expression.
+== vm stderr
+[line 2] Number literal is out of range.
+[line 2] Compile error at ';': Expect expression.
+[line 3] Compile error at 'print': Expect ';' after value.
+== vm exit 65

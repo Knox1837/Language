@@ -1,0 +1,31 @@
+== stdout
+one
+few
+few
+many
+a
+after
+d
+str
+nil
+bool
+no coercion
+expr
+hit
+1
+before
+after break
+default
+0
+default
+2
+3
+default
+4
+inner
+outer
+42
+inner
+outer
+finally
+done

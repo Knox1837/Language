@@ -1,0 +1,2 @@
+def f(...rest, b) { return b; }
+print "after";

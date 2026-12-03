@@ -1,0 +1,4 @@
+class A {
+    static f() { return this; }
+}
+print "after";

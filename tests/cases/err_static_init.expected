@@ -1,0 +1,7 @@
+== tree stdout
+after
+== tree stderr
+[line 2] Error at 'init': A static method can't be named 'init'.
+== vm stderr
+[line 2] Compile error at 'init': A static method can't be named 'init'.
+== vm exit 65
