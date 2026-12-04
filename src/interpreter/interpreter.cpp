@@ -264,8 +264,18 @@ void Interpreter::visitCallExpr(Call& expr) {
 
     std::vector<Value> arguments;
     arguments.reserve(expr.arguments.size());
-    for (auto& argExpr : expr.arguments) {
-        arguments.push_back(evaluate(*argExpr));
+    for (size_t i = 0; i < expr.arguments.size(); i++) {
+        Value argument = evaluate(*expr.arguments[i]);
+        if (expr.isSpread.empty() || !expr.isSpread[i]) {
+            arguments.push_back(std::move(argument));
+            continue;
+        }
+        // `...xs`: the elements of the array, in place. They are copied out now, so the call can't see a later change to the array.
+        if (!std::holds_alternative<std::shared_ptr<ArrayObject>>(argument)) {
+            throw RuntimeError(expr.spreadEnd[i], "Can only spread arrays.");
+        }
+        const auto& elements = std::get<std::shared_ptr<ArrayObject>>(argument)->elements;
+        arguments.insert(arguments.end(), elements.begin(), elements.end());
     }
 
     if (!std::holds_alternative<std::shared_ptr<Callable>>(callee)) {

@@ -630,16 +630,26 @@ ExprPtr Parser::call() {
 
 ExprPtr Parser::finishCall(ExprPtr callee) {
     std::vector<ExprPtr> arguments;
+    std::vector<bool> isSpread;
+    std::vector<Token> spreadEnd;
+    bool anySpread = false;
     if (!check(TokenType::RIGHT_PAREN)) {
         do {
             if (arguments.size() >= 255) {
                 error(peek(), "Can't have more than 255 arguments.");
             }
+            bool spread = match({TokenType::ELLIPSIS}); // `...xs`: the elements of the array xs, in place
             arguments.push_back(expression());
+            isSpread.push_back(spread);
+            spreadEnd.push_back(previous());
+            anySpread = anySpread || spread;
         } while (match({TokenType::COMMA}));
     }
 
     Token paren = consume(TokenType::RIGHT_PAREN, "Expect ')' after arguments.");
+    if (anySpread) {
+        return std::make_unique<Call>(std::move(callee), std::move(paren), std::move(arguments), std::move(isSpread), std::move(spreadEnd));
+    }
     return std::make_unique<Call>(std::move(callee), std::move(paren), std::move(arguments));
 }
 

@@ -610,6 +610,33 @@ InterpretResult VM::runLoop(size_t baseFrames) {
                 }
                 break;
             }
+            case OpCode::OP_ARRAY_APPEND: {
+                VMValue value = pop();
+                asVMArray(peekStack(0))->elements.push_back(std::move(value));
+                break;
+            }
+            case OpCode::OP_ARRAY_EXTEND: {
+                VMValue other = pop();
+                if (!isVMArray(other)) {
+                    runtimeError("Can only spread arrays.");
+                    return InterpretResult::RUNTIME_ERROR;
+                }
+                auto source = asVMArray(other);
+                auto& target = asVMArray(peekStack(0))->elements;
+                target.insert(target.end(), source->elements.begin(), source->elements.end());
+                break;
+            }
+            case OpCode::OP_CALL_SPREAD: {
+                VMValue gathered = pop();
+                auto arguments = asVMArray(gathered); // held here, so the array stays alive while its elements are copied below
+                const int argCount = static_cast<int>(arguments->elements.size());
+                for (const VMValue& argument : arguments->elements) push(argument);
+                if (GC::shouldCollect()) GC::collect(); // the callee and its arguments are on the stack, so they count as roots
+                if (!callValue(peekStack(argCount), argCount)) {
+                    return InterpretResult::RUNTIME_ERROR;
+                }
+                break;
+            }
             case OpCode::OP_CLOSURE: {
                 auto function = asVMFunction(readConstant());
                 auto closure = std::make_shared<VMClosure>();

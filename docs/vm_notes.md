@@ -1766,9 +1766,8 @@ an array of the extra arguments. It has no default and must come last.
   usual nil padding for omitted default parameters. `CallFrame::argCount` is
   clamped to `arity` in that case, so `OP_JUMP_IF_ARG` for the defaults is
   unaffected. No new opcode.
-- **Not done.** A spread call `f(...items)` would need a new call form (and, in
-  the VM, an opcode that pushes an array's elements as arguments). The parser
-  rejects the `...` there with `Expect expression.`
+- **Not done (here).** A spread call `f(...items)` was added afterwards; see
+  "Design note: spread calls".
 
 ## Design note: static methods
 
@@ -1803,3 +1802,45 @@ word (`STATIC`).
   have properties.` in both engines.
 - **Not done.** Static fields (`Name.x = 1`), `super.method()` reaching a
   parent's static method, and getters/setters.
+
+## Design note: spread calls
+
+`f(a, ...xs, b)` passes the elements of the array `xs` as separate arguments.
+The `ELLIPSIS` token from rest parameters is reused, so there is no lexer
+change. Only arrays can be spread; anything else is the runtime error `Can only
+spread arrays.` in both engines.
+
+- **Parser / tree-walker.** `Call` keeps `arguments` as before and gains two
+  parallel vectors, `isSpread` and `spreadEnd`, which are filled only when some
+  argument is a spread (an ordinary call leaves both empty, so nothing else
+  about it changes). `spreadEnd[i]` is the last token of the i-th spread
+  expression and gives the error its line. `visitCallExpr` evaluates the
+  callee, then the arguments in order; a spread argument must evaluate to an
+  `ArrayObject`, whose elements are copied into the argument vector right then.
+  The arity check and the call run on that final vector, exactly as before.
+  `ASTPrinter` prints a spread argument as `...expr`.
+- **VM compiler.** `argumentList(bool& hasSpread)`: plain arguments compile as
+  before until the first `...`. At that point the arguments already on the
+  stack are gathered with `OP_ARRAY` (a count of 0 is fine), and from then on
+  every argument is added to that array: `OP_ARRAY_APPEND` after a plain one,
+  `OP_ARRAY_EXTEND` after a spread one. `Compiler::call` then emits
+  `OP_CALL_SPREAD` instead of `OP_CALL`. A call without a spread compiles
+  byte for byte as before, so there is no cost for ordinary calls.
+- **VM.** `OP_ARRAY_APPEND` / `OP_ARRAY_EXTEND` work on the array just below the
+  top of the stack and leave it there (`OP_ARRAY_EXTEND` raises `Can only
+  spread arrays.`, and is emitted right after the spread expression, so the
+  error is reported on that expression's last line, as the tree-walker does).
+  `OP_CALL_SPREAD` pops the gathered array, pushes its elements as the
+  arguments and goes on exactly as `OP_CALL` does (collect check, then
+  `callValue`), with the real count as `argCount`, which is an `int` all the
+  way down, so more than 255 arguments at run time are fine. The elements are
+  pushed before the collector may run, so the temporary array (referenced only
+  from a local `shared_ptr` by then) is never needed afterwards.
+- **Limits.** The 255 limit stays a limit on argument *expressions* (the parser
+  and the compiler both count a spread as one), so it is a syntax error with or
+  without a spread; the number of values an array contributes is unlimited.
+- **Order of errors.** Callee first, then each argument and spread in order
+  (a non-array spread fails right there, before later arguments run), then
+  `Can only call functions.`, then the arity check. Both engines agree.
+- **Not done.** Spread in array literals (`[...a, ...b]`) and map literals,
+  and spreading strings or maps.

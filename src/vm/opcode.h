@@ -59,5 +59,8 @@ enum class OpCode : uint8_t {
     OP_END_FINALLY,    // the last instruction of a `finally` subroutine: pops the return address OP_CALL_FINALLY pushed and jumps back to it
     OP_RETHROW,        // after a finally block that ran because of an error: raises that error again, with the line, kind and stack trace it had when it was first raised. The error was stored in two of the try's three hidden stack slots (its value and an info map), which are the top two values on the stack here
     OP_STATIC_METHOD,  // operand: constant-pool index of the method name. Stack [.. class closure]: stores the closure as that STATIC method of the class (read with Class.name, no `this`) and pops it. Like OP_METHOD, otherwise
+    OP_ARRAY_APPEND,   // stack [.. array value]: pops the value and appends it to the array below it (the array stays). Used to build the argument list of a call that has a spread argument
+    OP_ARRAY_EXTEND,   // stack [.. array other]: pops `other`, which must be an array (else the error "Can only spread arrays."), and appends all its elements to the array below it (the array stays). Used for `...xs` in a call
+    OP_CALL_SPREAD,    // stack [.. callee argsArray]: pops the array, pushes its elements as the arguments, then calls the callee just like OP_CALL with that many arguments. Used instead of OP_CALL when the call has a spread argument, so the argument count is only known at run time
     OP_JUMP_IF_ARG,    // operands: one byte, a parameter index i (0 for the first), then a 2-byte forward offset. If the call passed an argument for parameter i, jumps ahead by the offset; otherwise falls through into the code that computes the parameter's default. Emitted only at the start of a function that has default parameters
 };

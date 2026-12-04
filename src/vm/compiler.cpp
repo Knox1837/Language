@@ -970,7 +970,12 @@ void Compiler::namedVariable(const Token& name, bool canAssign) {
 }
 
 void Compiler::call(bool) {
-    uint8_t argCount = argumentList();
+    bool hasSpread = false;
+    uint8_t argCount = argumentList(hasSpread);
+    if (hasSpread) {
+        emitByte(OpCode::OP_CALL_SPREAD); // the arguments are one array on the stack; the count is known only at run time
+        return;
+    }
     emitByte(OpCode::OP_CALL);
     emitByte(argCount);
 }
@@ -1006,15 +1011,25 @@ void Compiler::superExpr(bool) {
     emitConstantOp(OpCode::OP_GET_SUPER, nameConstant);
 }
 
-uint8_t Compiler::argumentList() {
+uint8_t Compiler::argumentList(bool& hasSpread) {
     uint8_t count = 0;
     if (!check(TokenType::RIGHT_PAREN)) {
         do {
+            bool spread = match(TokenType::ELLIPSIS);
+            if (spread && !hasSpread) {
+                // The first `...`: the plain arguments compiled so far are already on the stack, so gather them into an array. From here on every argument is added to that array (OP_ARRAY_APPEND / OP_ARRAY_EXTEND), and OP_CALL_SPREAD unpacks it for the call.
+                hasSpread = true;
+                emitByte(OpCode::OP_ARRAY);
+                emitByte(0); // OP_ARRAY's 2-byte count: at most 255 plain arguments can precede the first spread, so the high byte is 0
+                emitByte(count);
+            }
             expression();
             if (count == 255) {
                 errorAt(previous(), "Can't have more than 255 arguments.");
+            } else {
+                count++;
             }
-            count++;
+            if (hasSpread) emitByte(spread ? OpCode::OP_ARRAY_EXTEND : OpCode::OP_ARRAY_APPEND); // emitted right after the expression, so an error is reported on its last line (the tree-walker does the same)
         } while (match(TokenType::COMMA));
     }
     consume(TokenType::RIGHT_PAREN, "Expect ')' after arguments.");

@@ -136,8 +136,13 @@ struct Call : Expr {
     ExprPtr callee;
     Token paren;
     std::vector<ExprPtr> arguments;
+    // Spread arguments, `f(a, ...xs)`: when any argument is a spread, `isSpread` has one entry per argument (true for `...expr`, whose `arguments` entry is the expression after the dots) and `spreadEnd` has the same number of entries, holding the last token of each spread expression (the line a "Can only spread arrays." error reports). Both are empty for an ordinary call.
+    std::vector<bool> isSpread;
+    std::vector<Token> spreadEnd;
     Call(ExprPtr callee, Token paren, std::vector<ExprPtr> arguments)
         : callee(std::move(callee)), paren(std::move(paren)), arguments(std::move(arguments)) {}
+    Call(ExprPtr callee, Token paren, std::vector<ExprPtr> arguments, std::vector<bool> isSpread, std::vector<Token> spreadEnd)
+        : callee(std::move(callee)), paren(std::move(paren)), arguments(std::move(arguments)), isSpread(std::move(isSpread)), spreadEnd(std::move(spreadEnd)) {}
     void accept(ExprVisitor& visitor) override { visitor.visitCallExpr(*this); }
 };
 

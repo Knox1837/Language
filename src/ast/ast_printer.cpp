@@ -59,8 +59,8 @@ void ASTPrinter::visitConditionalExpr(Conditional& expr) {
 void ASTPrinter::visitCallExpr(Call& expr) {
     std::ostringstream out;
     out << "(call " << print(*expr.callee);
-    for (auto& arg : expr.arguments) {
-        out << " " << print(*arg);
+    for (size_t i = 0; i < expr.arguments.size(); i++) {
+        out << " " << (!expr.isSpread.empty() && expr.isSpread[i] ? "..." : "") << print(*expr.arguments[i]);
     }
     out << ")";
     result = out.str();

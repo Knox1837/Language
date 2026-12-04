@@ -530,8 +530,48 @@ print sum(1, 2, 3, 4);  // 10
   expressions (`def(a, ...r) { ... }`), and as a callback: `map`, `filter`,
   `reduce` and `sort` pass their usual number of arguments, so extra
   parameters of the callback are simply empty.
-- **There is no spread call yet:** `f(...items)` is a syntax error, so an
-  array cannot be passed on as separate arguments.
+- **To pass an array on as separate arguments, use a spread call** (next
+  section): `f(...rest)`.
+
+## Spread calls
+
+In a call, `...expr` passes the elements of an array as separate arguments.
+It is the other half of a rest parameter: `...` in a parameter list collects
+arguments into an array, and `...` in a call spreads an array back out.
+
+```
+def add3(a, b, c) { return a + b + c; }
+var xs = [1, 2, 3];
+print add3(...xs);              // 6
+
+def show(...all) { return all; }
+print show(0, ...xs, 4);        // [0, 1, 2, 3, 4]
+print show(...xs, ...xs);       // [1, 2, 3, 1, 2, 3]
+
+def apply(f, ...args) { return f(...args); }   // forwards any call
+print apply(add3, 1, 2, 3);     // 6
+```
+
+- **Anywhere in the argument list, any number of times,** mixed with ordinary
+  arguments. An empty array adds no arguments.
+- **Only arrays can be spread.** Anything else (a string, a map, `nil`, a
+  number) is the runtime error `Can only spread arrays.`, which a `try` can
+  catch like any other. Strings and maps are not spread (a map could mean its
+  keys or its values), so turn them into an array first, for example with
+  `split` or `keys`.
+- **It works with every kind of callee:** functions, function expressions,
+  methods (`obj.m(...xs)`), class construction (`Box(...xs)`, which calls
+  `init`), static methods and built-in functions.
+- **The count is checked after spreading.** `add3(...[1, 2])` is
+  `Expected 3 arguments but got 2.` Default and rest parameters see the spread
+  values exactly as if they had been written out.
+- **Evaluation order is left to right.** Each spread expression is evaluated
+  once, at its place in the list, and its elements are copied when it is
+  evaluated, so the callee changing the array does not affect the arguments it
+  already received.
+- **There is no spread outside a call:** `[...xs]` and `{...m}` are still
+  syntax errors. A spread argument counts as one of the 255 allowed argument
+  expressions; the array itself can be any length.
 
 ## Function expressions
 

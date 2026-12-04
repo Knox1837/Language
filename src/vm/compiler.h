@@ -174,7 +174,7 @@ private:
     void index(bool canAssign);        // the infix "[":   a[i], a[i] = v, a[i] += v
     void dot(bool canAssign);          // the infix ".":   property access (a.push)
 
-    uint8_t argumentList(); // "(" (expression ("," expression)*)? ")" -- returns the argument count
+    uint8_t argumentList(bool& hasSpread); // "(" (["..."] expression ("," ["..."] expression)*)? ")" -- returns the argument count; sets hasSpread when some argument is `...expr` (the count is then not meaningful: the arguments were gathered into one array instead)
 
     // Reads a variable name from `name`, adds it to the constant pool as a string, and returns its constant index
     size_t identifierConstant(const Token& name);
