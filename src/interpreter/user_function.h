@@ -16,6 +16,7 @@ public:
     Value call(Interpreter& interpreter, std::vector<Value>& arguments) override;
     Value run(Interpreter& interpreter, std::vector<Value>& arguments); // the body of call(), without the stack-trace bookkeeping
     std::string toString() const override;
+    bool isGetter() const { return declaration->isGetter; } // a class's `get name() { }`: obj.name calls it with no arguments instead of returning it
 
     // Produces a copy of this function whose closure has `this` bound to the given instance used when a method is looked up on an instance (obj.method), so the method body can reference `this`.
     std::shared_ptr<UserFunction> bind(std::shared_ptr<LoxInstance> instance);

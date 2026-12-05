@@ -95,14 +95,35 @@ StmtPtr Parser::classDeclaration() {
     DepthGuard notStatic(staticDepth, 0); // a class declared inside a static method has ordinary methods of its own
     std::vector<std::unique_ptr<FunctionStmt>> methods;
     std::vector<std::unique_ptr<FunctionStmt>> staticMethods;
+    std::unordered_map<std::string, bool> instanceNames; // every method and getter name declared so far in this body -> is it a getter? A name can't be both
+    // `get` is only a keyword here, and only when a name follows it: `get(key) { }` is still an ordinary method called get.
+    auto atGetter = [&]() { return check(TokenType::IDENTIFIER) && peek().lexeme == "get" && checkAhead(1, TokenType::IDENTIFIER); };
     while (!check(TokenType::RIGHT_BRACE) && !isAtEnd()) {
         if (match({TokenType::STATIC})) {
             DepthGuard inStatic(staticDepth, 1);
+            if (atGetter()) {
+                error(peek(), "A getter can't be static."); // reported, not thrown; the rest is parsed as a static method
+                advance(); // the `get`
+            }
             auto method = functionBody("method");
             if (method->name.lexeme == "init") error(method->name, "A static method can't be named 'init'."); // reported, not thrown
             staticMethods.push_back(std::move(method));
         } else {
-            methods.push_back(functionBody("method"));
+            bool getter = atGetter();
+            if (getter) advance(); // the `get`
+            auto method = functionBody(getter ? "getter" : "method");
+            if (getter) {
+                method->isGetter = true;
+                if (!method->params.empty()) error(method->name, "A getter can't have parameters.");
+                if (method->name.lexeme == "init") error(method->name, "A getter can't be named 'init'.");
+            }
+            auto seen = instanceNames.find(method->name.lexeme);
+            if (seen != instanceNames.end() && seen->second != getter) {
+                // repeating a name within one kind is allowed (the later one wins); a getter and a method sharing a name is not
+                error(method->name, "A class can't have both a getter and a method named '" + method->name.lexeme + "'.");
+            }
+            instanceNames[method->name.lexeme] = getter;
+            methods.push_back(std::move(method));
         }
     }
 

@@ -3,6 +3,7 @@
 #include <vector>
 #include <string>
 #include <memory>
+#include <unordered_map>
 #include "../lexer/token.h"
 #include "chunk.h"
 #include "vm_function.h"
@@ -68,6 +69,7 @@ private:
 
     // One entry per class declaration currently being compiled (innermost last); the flag says whether that class has a superclass.
     std::vector<bool> classStack;
+    bool nextFunctionIsGetter = false; // set by getter() just before functionBody(); functionBody copies it into the new VMFunction and clears it at once, so a function nested in the getter is not flagged
     bool inStaticMethod = false; // compiling a `static` method body (or a function nested in one): `this` and `super` mean nothing there
     FunctionState& current_() { return functionStack.back(); } // the function currently being compiled into
     Chunk& currentChunk() { return current_().function->chunk; }
@@ -112,7 +114,7 @@ private:
     void classDeclaration();
     void importDeclaration(); // import "path" as name;  ->  OP_IMPORT, then the alias is defined like a `var`
     void staticMethod(); // `static` already consumed: name "(" params ")" "{" body "}", then OP_STATIC_METHOD
-    void method();      // one method inside a class body: name "(" params ")" "{" body "}", then OP_METHOD
+    void method(bool getter, std::unordered_map<std::string, bool>& instanceNames); // one method inside a class body (`get` already consumed when `getter`): name "(" params ")" "{" body "}", then OP_METHOD. `instanceNames` holds the method and getter names declared so far in this class (name -> is a getter): a name can't be both
     void functionBody(const std::string& name, FunctionType type = FunctionType::FUNCTION, const std::string& kind = "function", bool anonymous = false); // parses "(" params ")" "{" body "}" into a NEW FunctionState; `kind` only words the error messages, and `anonymous` (a function expression) words the missing-"(" message
     void emitReturn();  // the implicit return at the end of a body: `this` for an initializer, nil for everything else
     void statement();

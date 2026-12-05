@@ -108,6 +108,7 @@ struct FunctionStmt : Stmt {
     std::vector<ExprPtr> defaults;
     bool hasRest;
     std::vector<StmtPtr> body;
+    bool isGetter = false; // a class's `get name() { }`: no parameters; obj.name runs the body and evaluates to its return value (set by the parser)
     FunctionStmt(Token name, std::vector<Token> params, std::vector<ExprPtr> defaults, bool hasRest, std::vector<StmtPtr> body)
         : name(std::move(name)), params(std::move(params)), defaults(std::move(defaults)), hasRest(hasRest), body(std::move(body)) {}
     // How many parameters take an argument of their own (all of them, except the rest parameter).

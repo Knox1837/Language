@@ -5,7 +5,7 @@
 
 LoxInstance::LoxInstance(std::shared_ptr<LoxClass> klass) : klass(std::move(klass)) {}
 
-Value LoxInstance::get(const Token& name) {
+Value LoxInstance::get(const Token& name, Interpreter& interpreter) {
     auto it = fields.find(name.lexeme);
     if (it != fields.end()) {
         return it->second;
@@ -13,7 +13,12 @@ Value LoxInstance::get(const Token& name) {
 
     auto method = klass->findMethod(name.lexeme);
     if (method) {
-        return method->bind(shared_from_this());
+        auto bound = method->bind(shared_from_this());
+        if (method->isGetter()) {
+            std::vector<Value> noArguments;
+            return bound->call(interpreter, noArguments); // obj.name IS the getter's result
+        }
+        return bound;
     }
 
     if (klass->findStaticMethod(name.lexeme)) {
@@ -23,6 +28,15 @@ Value LoxInstance::get(const Token& name) {
 }
 
 void LoxInstance::set(const Token& name, const Value& value) {
+    auto it = fields.find(name.lexeme);
+    if (it != fields.end()) {
+        it->second = value; // an existing field: nothing to check (a getter's name can never have become a field)
+        return;
+    }
+    auto method = klass->findMethod(name.lexeme);
+    if (method && method->isGetter()) {
+        throw RuntimeError(name, "Can't assign to getter '" + name.lexeme + "'.");
+    }
     fields[name.lexeme] = value; // fields are created on first assignment — no fixed field list
 }
 

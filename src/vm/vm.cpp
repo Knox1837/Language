@@ -957,6 +957,12 @@ InterpretResult VM::runLoop(size_t baseFrames) {
                         }
                         return InterpretResult::RUNTIME_ERROR;
                     }
+                    if (method->function->isGetter) {
+                        // The instance goes back on the stack as the callee slot, which is exactly where a method's `this` lives: the call's result then replaces it, so `obj.name` leaves the getter's value.
+                        push(object);
+                        if (!call(method, 0)) return InterpretResult::RUNTIME_ERROR;
+                        break;
+                    }
                     push(VMValue{std::make_shared<VMBoundMethod>(object, method)});
                     break;
                 }
@@ -1089,6 +1095,11 @@ InterpretResult VM::runLoop(size_t baseFrames) {
                     runtimeError("Undefined property '" + name + "'.");
                     return InterpretResult::RUNTIME_ERROR;
                 }
+                if (method->function->isGetter) {
+                    push(instance); // as in OP_GET_PROPERTY: the receiver becomes the getter's slot 0, and its result replaces it
+                    if (!call(method, 0)) return InterpretResult::RUNTIME_ERROR;
+                    break;
+                }
                 push(VMValue{std::make_shared<VMBoundMethod>(instance, method)});
                 break;
             }
@@ -1107,7 +1118,18 @@ InterpretResult VM::runLoop(size_t baseFrames) {
                     runtimeError("Only instances have fields.");
                     return InterpretResult::RUNTIME_ERROR;
                 }
-                asVMInstance(object)->fields[name] = value; // creates the field on first assignment
+                auto instance = asVMInstance(object);
+                auto existing = instance->fields.find(name);
+                if (existing != instance->fields.end()) {
+                    existing->second = value; // an existing field: nothing to check (a getter's name can never have become a field)
+                } else {
+                    auto method = instance->klass->findMethod(name);
+                    if (method && method->function->isGetter) {
+                        runtimeError("Can't assign to getter '" + name + "'.");
+                        return InterpretResult::RUNTIME_ERROR;
+                    }
+                    instance->fields[name] = value; // creates the field on first assignment
+                }
                 push(value);
                 break;
             }

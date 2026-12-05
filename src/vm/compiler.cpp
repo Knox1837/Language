@@ -74,6 +74,8 @@ void Compiler::functionDeclaration() {
 void Compiler::functionBody(const std::string& name, FunctionType type, const std::string& kind, bool anonymous) {
     auto function = std::make_shared<VMFunction>();
     function->name = name;
+    function->isGetter = nextFunctionIsGetter;
+    nextFunctionIsGetter = false;
     functionStack.push_back(FunctionState{function, {}, {}, 0});
     functionStack.back().type = type;
     // Same slot-0 reservation as the top-level script
@@ -190,11 +192,20 @@ void Compiler::classDeclaration() {
 
     namedVariable(className, false); // the class itself, kept on the stack while the methods are attached to it
     consume(TokenType::LEFT_BRACE, "Expect '{' before class body.");
+    std::unordered_map<std::string, bool> instanceNames;
+    // `get` is only a keyword here, and only when a name follows it: `get(key) { }` is still an ordinary method called get.
+    auto atGetter = [&]() { return check(TokenType::IDENTIFIER) && peek().lexeme == "get" && static_cast<size_t>(current) + 1 < tokens.size() && tokens[static_cast<size_t>(current) + 1].type == TokenType::IDENTIFIER; };
     while (!check(TokenType::RIGHT_BRACE) && !isAtEnd()) {
         if (match(TokenType::STATIC)) {
+            if (atGetter()) {
+                errorAt(peek(), "A getter can't be static."); // reported; the rest is compiled as a static method
+                advance(); // the `get`
+            }
             staticMethod();
         } else {
-            method();
+            bool getter = atGetter();
+            if (getter) advance(); // the `get`
+            method(getter, instanceNames);
         }
     }
     consume(TokenType::RIGHT_BRACE, "Expect '}' after class body.");
@@ -222,14 +233,30 @@ void Compiler::staticMethod() {
     emitConstantOp(OpCode::OP_STATIC_METHOD, nameConstant);
 }
 
-void Compiler::method() {
-    consume(TokenType::IDENTIFIER, "Expect method name.");
+void Compiler::method(bool getter, std::unordered_map<std::string, bool>& instanceNames) {
+    consume(TokenType::IDENTIFIER, getter ? "Expect getter name." : "Expect method name.");
     Token name = previous();
     size_t nameConstant = identifierConstant(name);
 
+    auto seen = instanceNames.find(name.lexeme);
+    if (seen != instanceNames.end() && seen->second != getter) {
+        // repeating a name within one kind is allowed (the later one wins); a getter and a method sharing a name is not
+        errorAt(name, "A class can't have both a getter and a method named '" + name.lexeme + "'.");
+    }
+    instanceNames[name.lexeme] = getter;
+
+    if (getter) {
+        // Only a real parameter after the "(" counts, as in the tree-walker (which looks at the parsed parameter list).
+        bool hasParameter = check(TokenType::LEFT_PAREN) && static_cast<size_t>(current) + 1 < tokens.size()
+            && (tokens[static_cast<size_t>(current) + 1].type == TokenType::IDENTIFIER || tokens[static_cast<size_t>(current) + 1].type == TokenType::ELLIPSIS);
+        if (hasParameter) errorAt(name, "A getter can't have parameters.");
+        if (name.lexeme == "init") errorAt(name, "A getter can't be named 'init'.");
+        nextFunctionIsGetter = true; // read (and cleared) by functionBody
+    }
+
     // Like the tree-walker, a method named "init" is the initializer, whatever else is going on.
     FunctionType type = (name.lexeme == "init") ? FunctionType::INITIALIZER : FunctionType::METHOD;
-    functionBody(name.lexeme, type, "method"); // leaves the new closure on the stack
+    functionBody(name.lexeme, type, getter ? "getter" : "method"); // leaves the new closure on the stack
 
     emitConstantOp(OpCode::OP_METHOD, nameConstant);
 }

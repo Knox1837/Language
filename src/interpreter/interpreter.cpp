@@ -304,7 +304,7 @@ void Interpreter::visitGetExpr(Get& expr) {
     Value object = evaluate(*expr.object);
 
     if (std::holds_alternative<std::shared_ptr<LoxInstance>>(object)) {
-        result = std::get<std::shared_ptr<LoxInstance>>(object)->get(expr.name);
+        result = std::get<std::shared_ptr<LoxInstance>>(object)->get(expr.name, *this);
         return;
     }
     if (std::holds_alternative<std::shared_ptr<ArrayObject>>(object)) {
@@ -350,7 +350,7 @@ void Interpreter::visitCompoundSetExpr(CompoundSet& expr) {
     }
     auto instance = std::get<std::shared_ptr<LoxInstance>>(object);
 
-    Value currentValue = instance->get(expr.name);
+    Value currentValue = instance->get(expr.name, *this);
     Value rhs = evaluate(*expr.value);
     Value newValue = applyArithmeticOp(expr.op.type, expr.op, currentValue, rhs);
 
@@ -644,7 +644,13 @@ void Interpreter::visitSuperExpr(Super& expr) {
         throw RuntimeError(expr.method, "Undefined property '" + expr.method.lexeme + "'.");
     }
 
-    result = method->bind(instance);
+    auto bound = method->bind(instance);
+    if (method->isGetter()) {
+        std::vector<Value> noArguments;
+        result = bound->call(*this, noArguments); // super.name on a getter runs the superclass's getter on this instance
+        return;
+    }
+    result = bound;
 }
 
 void Interpreter::visitArrayLiteralExpr(ArrayLiteral& expr) {
