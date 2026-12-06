@@ -1920,6 +1920,16 @@ growing its stack until the OS killed it).
   Linux and macOS give, but not on Windows' default 1 MB. `CMakeLists.txt` therefore asks for
   a 32 MB stack when building with MSVC (`/STACK`) or MinGW (`--stack`): address space is
   reserved, not committed. If the limit is ever raised, measure again.
+- **Safety net.** The count alone can't promise the C++ stack lasts, because that depends on the
+  platform, the build type (a Debug build has far bigger frames) and the stack size the
+  program got. So `UserFunction::call` also asks `nativeStackNearlyExhausted()`
+  (`src/util/stack_guard.h`, with `stack_guard.cpp`, the first `.cpp` added since the project began, so it is in `CMakeLists.txt`; it is the only file that includes `<windows.h>`, whose macros such as `TRUE`, `IN` and `ERROR` collide with the token names): one address comparison against the thread's stack limits (Windows:
+  `GetCurrentThreadStackLimits`; POSIX: `getrlimit(RLIMIT_STACK)`, with the top taken as the
+  address at the first call; unknown or unlimited: never fires). With less than 256 KB left
+  it throws the same error with the text `Stack overflow: out of stack space after N nested
+  calls.` Checked here by running under `ulimit -s 1024` and `256`: clean catchable errors
+  instead of a segfault, and with 8 MB the output is unchanged. The VM has no equivalent
+  (its call frames are on the heap), so this message can only come from the tree-walker.
 - **Error kind.** `Stack overflow` is classified `"limit"` in `error_kind.h` (a new kind). The
   same edit classifies `Can only spread arrays.` as `"type"`, which spread calls had left
   as `"other"`.

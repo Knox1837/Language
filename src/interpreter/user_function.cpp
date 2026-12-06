@@ -8,6 +8,7 @@
 #include "call_stack.h"
 #include "../util/trace.h"
 #include "../util/call_limit.h"
+#include "../util/stack_guard.h"
 
 UserFunction::UserFunction(FunctionStmt* declaration, std::shared_ptr<Environment> closure, bool isInitializer)
     : declaration(declaration), closure(std::move(closure)), isInitializer(isInitializer) {}
@@ -31,6 +32,10 @@ Value UserFunction::call(Interpreter& interpreter, std::vector<Value>& arguments
     // Runaway recursion must be a catchable error, not a crash of the C++ stack. The error is raised in the caller (before this call gets a frame), on the line of the call being dispatched.
     if (callStack().size() >= kMaxCallDepth) {
         throw RuntimeError(Token(TokenType::IDENTIFIER, declaration->name.lexeme, currentCallLine()), stackOverflowMessage());
+    }
+    // The safety net behind that limit: the real C++ stack is nearly used up (a small stack, a build with big frames), so fail the same way rather than crash.
+    if (nativeStackNearlyExhausted()) {
+        throw RuntimeError(Token(TokenType::IDENTIFIER, declaration->name.lexeme, currentCallLine()), "Stack overflow: out of stack space after " + std::to_string(callStack().size()) + " nested calls.");
     }
     // A frame for stack traces: popped when this call ends normally (or by `return`), left on the stack when a runtime error passes through (see call_stack.h).
     CallFrameScope frame(traceFunctionLabel(declaration->name.lexeme));

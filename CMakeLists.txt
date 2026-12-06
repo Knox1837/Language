@@ -34,9 +34,11 @@ add_executable(mylang
     src/vm/vm_array_lib.cpp
     src/vm/vm_map_lib.cpp
     src/vm/gc.cpp
+    src/util/stack_guard.cpp
 )
 target_include_directories(mylang PRIVATE src)
 
+# The tree-walker recurses on the C++ stack: a call nested up to the language's depth limit (src/util/call_limit.h) needs a few MB, and Windows gives a program only 1 MB by default, so reserve more there. (Other platforms start with 8 MB.) Only address space is reserved; it is used as needed.
 if(MSVC)
     set_property(TARGET mylang APPEND_STRING PROPERTY LINK_FLAGS " /STACK:33554432")
 elseif(MINGW)
