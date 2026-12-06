@@ -1844,3 +1844,86 @@ spread arrays.` in both engines.
   `Can only call functions.`, then the arity check. Both engines agree.
 - **Not done.** Spread in array literals (`[...a, ...b]`) and map literals,
   and spreading strings or maps.
+
+## Design note: getters
+
+`get name() { body }` inside a class makes `obj.name` run the body with `this` bound and
+evaluate to its result. `get` is a contextual word: it starts a getter only when it is
+directly followed by an identifier, so a method called `get(...)` and a variable called
+`get` are unchanged (no new reserved word, no lexer change).
+
+- **Representation.** A getter is stored in the same method table as the methods, so the
+  superclass-chain lookup (`findMethod`) already gives "nearest wins", including a getter
+  replaced by a method and vice versa, with no second table. What marks it is a flag on
+  the function: `FunctionStmt::isGetter` (set by the parser) for the tree-walker,
+  `VMFunction::isGetter` for the VM. The VM needs no new opcode: the compiler sets
+  `nextFunctionIsGetter` just before `functionBody`, which copies it into the new
+  `VMFunction` and clears it at once, so a function nested inside the getter is not
+  flagged. The getter is then attached with the ordinary `OP_METHOD`.
+- **Reading, tree-walker.** `LoxInstance::get` now takes the `Interpreter`. After the field
+  lookup it finds the method, binds it, and if `isGetter()` calls the bound function with
+  no arguments and returns the result instead of the bound function. `visitSuperExpr` does
+  the same for `super.name`. The compound-assignment path goes through `get`, so it reads
+  the getter and then fails on the write.
+- **Reading, VM.** In `OP_GET_PROPERTY` (and `OP_GET_SUPER`), when the method found is a
+  getter, the instance is pushed back and `call(method, 0)` is made. The instance is then
+  exactly where a method's `this` lives (the callee slot), and `OP_RETURN` replaces that
+  slot with the result, so the instruction's net effect is the same as for a field: one
+  object popped, one value pushed. Fields are still looked up first, as before.
+- **Writing.** Both engines refuse to create a field whose name is a getter on the class
+  chain: `Can't assign to getter 'x'.` The check runs only when the field does not exist yet
+  (an existing field is overwritten with no class lookup), so ordinary field assignment pays
+  nothing. A getter's name can never become a field, so this is enough.
+- **Parser / compiler checks, same messages and tokens in both:** a getter with a parameter
+  (reported at the name), a static getter (at `get`), a getter named `init` (at the name),
+  and a getter and a method of one name in one class (at the second name; repeating a
+  getter, or a method, is still allowed and the later one wins). Both engines recover and
+  keep going, as for the other class errors. On a malformed getter the VM may print more
+  follow-on errors than the tree-walker, as it does elsewhere.
+- **Static access.** `Name.x` for an instance getter is `Undefined static method 'x'.`
+  (getters are instance-only), and an instance read of a static method is unchanged.
+- **Unbounded recursion** (a getter that reads itself, or any function that calls itself
+  forever) used to crash the tree-walker and exhaust the VM's memory; see "Design note:
+  call depth limit".
+- **Not done.** Setters (`set x(v) { }`), static getters, and getters on arrays/maps/modules.
+
+## Design note: call depth limit
+
+Runaway recursion is now the catchable runtime error `Stack overflow: more than 1000 nested
+calls.` in both engines (before: a segfault of the tree-walker's C++ stack, and the VM
+growing its stack until the OS killed it).
+
+- **One constant, one message.** `src/util/call_limit.h` has `kMaxCallDepth` (1000, from
+  `MYLANG_MAX_CALL_DEPTH`, which a build can override with `-D` for testing) and
+  `stackOverflowMessage()`. Both engines use them, so the limit and the text can't drift.
+- **What is counted, the same in both.** The user-function calls and imported-file top-level
+  frames that are active, not the main script: the tree-walker's `callStack().size()` and the
+  VM's `frames.size() - 1` are that same number. Natives are not frames, so a callback
+  from `sort`/`map` adds one for the callback only.
+- **Tree-walker.** `UserFunction::call` checks `callStack().size() >= kMaxCallDepth` first,
+  before its `CallFrameScope` pushes a frame, and throws a `RuntimeError` on the line of
+  the call being dispatched (`currentCallLine()`; for a getter that is the line of the
+  last call expression, as for its trace frame). Every user-function call goes through
+  `call`, including methods, getters, `init` and callbacks. Nothing needs undoing:
+  the error is thrown before any state changes, and the existing trace/`try` code
+  already cuts `callStack()` back.
+- **VM.** `VM::call` checks `frames.size() - 1 >= kMaxCallDepth` after the arity check (so a
+  wrong argument count is still reported first, as in the tree-walker) and before it
+  touches the stack, via `runtimeError`, which an enclosing `try` handles as usual.
+- **Why 1000, and the stack.** The limit has to be reached before the real C++ stack runs
+  out in the tree-walker. Measured with an unoptimized g++ build (the worst case for frame
+  size) and no limit: about 1.6 KB of stack per nested call, so a 1 MB stack failed at
+  roughly 650 calls (and about 220 when every level also evaluates a deeply nested
+  expression), while 8 MB reached about 5300 (1800 with the nested expressions; about 2000
+  levels, i.e. 4000 calls, through a `sort` callback; the VM about the same through
+  callbacks, since a callback re-enters `run()`). So 1000 is comfortable on the 8 MB that
+  Linux and macOS give, but not on Windows' default 1 MB. `CMakeLists.txt` therefore asks for
+  a 32 MB stack when building with MSVC (`/STACK`) or MinGW (`--stack`): address space is
+  reserved, not committed. If the limit is ever raised, measure again.
+- **Error kind.** `Stack overflow` is classified `"limit"` in `error_kind.h` (a new kind). The
+  same edit classifies `Can only spread arrays.` as `"type"`, which spread calls had left
+  as `"other"`.
+- **Not covered.** Only user-function calls are counted. Other recursion on the C++ stack is
+  still unbounded: a very deeply nested expression or block in the source (the parser and
+  the evaluator recurse), and printing, comparing or hashing a structure that contains
+  itself.

@@ -7,6 +7,7 @@
 #include "array_object.h"
 #include "call_stack.h"
 #include "../util/trace.h"
+#include "../util/call_limit.h"
 
 UserFunction::UserFunction(FunctionStmt* declaration, std::shared_ptr<Environment> closure, bool isInitializer)
     : declaration(declaration), closure(std::move(closure)), isInitializer(isInitializer) {}
@@ -27,6 +28,10 @@ std::shared_ptr<UserFunction> UserFunction::bind(std::shared_ptr<LoxInstance> in
 }
 
 Value UserFunction::call(Interpreter& interpreter, std::vector<Value>& arguments) {
+    // Runaway recursion must be a catchable error, not a crash of the C++ stack. The error is raised in the caller (before this call gets a frame), on the line of the call being dispatched.
+    if (callStack().size() >= kMaxCallDepth) {
+        throw RuntimeError(Token(TokenType::IDENTIFIER, declaration->name.lexeme, currentCallLine()), stackOverflowMessage());
+    }
     // A frame for stack traces: popped when this call ends normally (or by `return`), left on the stack when a runtime error passes through (see call_stack.h).
     CallFrameScope frame(traceFunctionLabel(declaration->name.lexeme));
     try {

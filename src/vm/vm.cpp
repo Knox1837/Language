@@ -15,6 +15,7 @@
 #include <fstream>
 #include <iostream>
 #include <sstream>
+#include "../util/call_limit.h"
 
 VM::VM() {
     mainModule = std::make_shared<VMModule>();
@@ -346,6 +347,11 @@ bool VM::call(std::shared_ptr<VMClosure> closure, int argCount) {
     const VMFunction& function = *closure->function;
     if (argCount < function.minArity || (!function.hasRest && argCount > function.arity)) {
         runtimeError(arityMessage(function.minArity, function.hasRest ? kUnlimitedArity : function.arity, argCount));
+        return false;
+    }
+
+    if (frames.size() - 1 >= kMaxCallDepth) { // frame 0 is the main script, which doesn't count
+        runtimeError(stackOverflowMessage());
         return false;
     }
 

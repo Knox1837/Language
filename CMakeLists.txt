@@ -37,6 +37,12 @@ add_executable(mylang
 )
 target_include_directories(mylang PRIVATE src)
 
+if(MSVC)
+    set_property(TARGET mylang APPEND_STRING PROPERTY LINK_FLAGS " /STACK:33554432")
+elseif(MINGW)
+    set_property(TARGET mylang APPEND_STRING PROPERTY LINK_FLAGS " -Wl,--stack,33554432")
+endif()
+
 # Also copy the built exe to the project root after every build, so the build at root is not stale.
 add_custom_command(TARGET mylang POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different

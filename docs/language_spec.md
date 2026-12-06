@@ -182,8 +182,9 @@ program     -> declaration* EOF
 declaration -> importDecl | classDecl | funDecl | varDecl | statement
 importDecl  -> "import" STRING "as" IDENTIFIER ";"
 classDecl   -> "class" IDENTIFIER ( "<" IDENTIFIER )? "{" member* "}"
-member      -> "static"? method
+member      -> "static"? method | getter
 method      -> IDENTIFIER "(" parameters? ")" block
+getter      -> "get" IDENTIFIER "(" ")" block
 funDecl     -> "def" IDENTIFIER "(" parameters? ")" block
 funExpr     -> "def" "(" parameters? ")" block
 parameters  -> parameter ( "," parameter )*
@@ -573,6 +574,30 @@ print apply(add3, 1, 2, 3);     // 6
   syntax errors. A spread argument counts as one of the 255 allowed argument
   expressions; the array itself can be any length.
 
+## Recursion limit
+
+At most **1000** user-function calls can be active at once: functions, methods,
+getters, initializers and callbacks all count, and so does the top-level code of
+an imported file; the main script does not. A call that would be the 1001st is
+the runtime error `Stack overflow: more than 1000 nested calls.` It is an
+ordinary error: `try` catches it (kind `"limit"`), `finally` blocks run as it
+unwinds, and when it is uncaught the script stops with the usual message, trace
+and exit code 70. Both engines have the same limit.
+
+```
+def forever(n) { return forever(n + 1); }
+try { forever(0); } catch (e) { print e; }   // Stack overflow: more than 1000 nested calls.
+
+def depth(n) { if (n == 0) { return 0; } return 1 + depth(n - 1); }
+print depth(999);                            // 999: 1000 nested calls is allowed
+```
+
+- **It is a limit on nesting, not on work:** a loop calling a function a million
+  times is fine; only calls waiting for each other count.
+- **Use a loop for deep iteration.** A recursion that needs more than 1000 levels
+  (summing a long list recursively, say) has to be written as a loop.
+- The limit is the constant `MYLANG_MAX_CALL_DEPTH` in `src/util/call_limit.h`.
+
 ## Function expressions
 
 `def` with no name, followed straight away by a parameter list, is an
@@ -627,6 +652,48 @@ print c.increment(); // 2
   assignment (`this.count = 0`), same as Python's `self.x = ...`.
 - Each instance has independent state; separate `Counter()` calls don't
   share fields.
+
+## Getters
+
+A getter is a method that is read like a field. Write `get` in front of a method
+name, with an empty parameter list; reading `obj.name` then runs the body, with
+`this` bound, and gives its return value. Nothing is stored: the body runs again
+on every read.
+
+```
+class Circle {
+    init(r) { this.r = r; }
+    get diameter() { return this.r * 2; }
+    get area() { return 3 * this.r * this.r; }
+}
+
+var c = Circle(5);
+print c.diameter;     // 10
+c.r = 10;
+print c.diameter;     // 20: computed again
+```
+
+- **No parentheses at the use site.** `c.diameter` is the value; `c.diameter()` calls
+  that value, so it is `Can only call functions.` unless the getter returns a function.
+- **No parameters.** `get x(a) { }` is a syntax error: `A getter can't have parameters.`
+  A getter with no `return` gives `nil`.
+- **It can use `this`, other getters and methods,** and an error raised inside it
+  comes out of the read (a `try` around `c.diameter` can catch it).
+- **A getter cannot be assigned.** `c.diameter = 3` and `c.diameter += 3` are the
+  runtime error `Can't assign to getter 'diameter'.` (Otherwise a field of that name
+  would silently hide it.) To keep a value, use a field and a differently named getter.
+- **Inherited and overridable.** A subclass inherits its parent's getters and can
+  define a getter of the same name to override one. `super.name` runs the parent's
+  getter on the current instance. A subclass may also replace a getter with an
+  ordinary method of the same name, or the other way round: the nearest one wins.
+- **A getter and a method of the same name in one class** is a syntax error: `A class
+  can't have both a getter and a method named 'x'.`
+- **Not static, not `init`.** `static get x() { }` is `A getter can't be static.`,
+  and `get init() { }` is `A getter can't be named 'init'.` `Name.x` on the class for
+  an instance getter is still `Undefined static method 'x'.`
+- **`get` is not a reserved word.** It only means "getter" inside a class body when a
+  name follows it, so a method called `get(key) { }` and a variable called `get` keep
+  working.
 
 ## Static methods
 
@@ -1206,13 +1273,14 @@ try {
 
 | Kind | What went wrong | Examples |
 |---|---|---|
-| `"type"` | a value of the wrong type | `1 + "a"`, `-"a"`, `len(5)`, calling a number, `[1]["a"]`, `for (var x in 42)`, `nil[0]`, `s[0] = "x"` on a string |
+| `"type"` | a value of the wrong type | `1 + "a"`, `-"a"`, spreading a non-array (`f(...5)`), `len(5)`, calling a number, `[1]["a"]`, `for (var x in 42)`, `nil[0]`, `s[0] = "x"` on a string |
 | `"value"` | the right type, but a value the operation can't accept | `1 / 0`, `1 % 0`, `sqrt(-1)`, `randomInt(5, 1)`, `split(s, "")`, `replace(s, "", x)`, a NaN map key |
 | `"range"` | a position that does not exist | `[1, 2][5]`, `"abc"[9]`, `pop([])`, `exit(3000000000)` |
 | `"key"` | a map key that is not there | `{"a": 1}["b"]` |
 | `"name"` | a name that is not defined | an undefined variable, property or method |
 | `"arity"` | the wrong number of arguments | `len()`, calling a two-parameter function with one argument |
 | `"io"` | a file or folder operation failed | `readFile("missing.txt")`, writing into a missing folder, `listDir` of a file, `removeDir` of a full folder |
+| `"limit"` | an internal limit was reached | calls nested more than 1000 deep (`def f() { return f(); }`) |
 | `"import"` | an import failed | a file that cannot be opened or compiled, a circular import |
 | `"user"` | raised by `error(value)` or `assert`, with any value | `error("boom")`, `error(42)`, `assert(false)` |
 | `"other"` | anything else (internal errors) | |
