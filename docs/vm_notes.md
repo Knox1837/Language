@@ -1920,6 +1920,30 @@ growing its stack until the OS killed it).
   Linux and macOS give, but not on Windows' default 1 MB. `CMakeLists.txt` therefore asks for
   a 32 MB stack when building with MSVC (`/STACK`) or MinGW (`--stack`): address space is
   reserved, not committed. If the limit is ever raised, measure again.
+- **Unwinding on Windows (found by running it there).** The first version of the limit passed everywhere
+  except Windows, where an initializer recursing to the limit died with the stack-overflow exit code
+  (-1073741571) after the descent had succeeded. The cause is how MSVC runs `catch` blocks: on
+  top of the stack that threw, which is only popped when the block ends. The tree-walker had a
+  `catch ... throw;` at every call level (`visitCallExpr`, `UserFunction::call`, and `executeBlock`
+  for every block), so the error's unwinding nested one handler per level and used far more stack
+  than the descent did (an initializer has the most blocks per level, so it failed first). g++ and
+  clang unwind first and then run the handler, so nothing of this shows there. The fix is to have
+  no catch-and-rethrow per level:
+  - `CallFrameScope` decides in its destructor whether to pop its frame, by comparing
+    `std::uncaught_exceptions()` with the count at its construction (an exception passing
+    through means keep the frame for the trace). That replaces `keep()` and the catch in
+    `UserFunction::call` and the module loader.
+  - `executeBlock` and `evaluateIn` restore the scope with an `EnvironmentRestorer` destructor.
+  - `visitCallExpr` keeps its catch (which gives a built-in's line-0 error the line of the call) only
+    for built-ins, via the new `Callable::isNative()`; user code's errors always have a real line.
+    A built-in that calls back into the language still adds one handler per level of that
+    recursion, which is far rarer than plain recursion.
+  The `try` statement's own handlers are fine: they only copy the error and rethrow it from
+  ordinary code after the catch block has ended.
+- **Getter read lines.** Found in passing: the tree-walker recorded no call line for a getter
+  read (`obj.name` is not a call expression), so its trace showed `[line 0] in script`. The three
+  places that run a getter now set a `CallLineScope` with the line of the property, as the VM
+  already reported; traces for getters, `super` getters and getter overflows now match.
 - **Safety net.** The count alone can't promise the C++ stack lasts, because that depends on the
   platform, the build type (a Debug build has far bigger frames) and the stack size the
   program got. So `UserFunction::call` also asks `nativeStackNearlyExhausted()`

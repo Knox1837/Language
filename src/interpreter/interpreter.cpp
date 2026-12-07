@@ -77,33 +77,29 @@ void Interpreter::execute(Stmt& stmt) {
     stmt.accept(*this);
 }
 
+namespace {
+// Puts the interpreter's current scope back when it goes out of scope, however that happens (normally, a runtime error, a `return`). A destructor rather than `catch (...) { restore; throw; }`: a catch-and-rethrow in every block of a deep recursion piles up on the stack on Windows while an error unwinds (see CallFrameScope in call_stack.h).
+struct EnvironmentRestorer {
+    std::shared_ptr<Environment>& slot;
+    std::shared_ptr<Environment> saved;
+    ~EnvironmentRestorer() { slot = std::move(saved); }
+};
+}
+
 void Interpreter::executeBlock(const std::vector<StmtPtr>& statements, std::shared_ptr<Environment> newEnv) {
-    std::shared_ptr<Environment> previous = environment;
+    EnvironmentRestorer restore{environment, environment}; // (the scope to put back, even if a runtime error/return propagates)
     environment = std::move(newEnv);
-    try {
-        for (const auto& stmt : statements) {
-            if (!stmt) continue;
-            execute(*stmt);
-            if (loopSignal != LoopSignal::NONE) break; // a `break`/`continue` ran: skip the rest of this block, leave the loop to the caller
-        }
-    } catch (...) {
-        environment = previous; // restore scope even if a runtime error/return propagates
-        throw;
+    for (const auto& stmt : statements) {
+        if (!stmt) continue;
+        execute(*stmt);
+        if (loopSignal != LoopSignal::NONE) break; // a `break`/`continue` ran: skip the rest of this block, leave the loop to the caller
     }
-    environment = previous;
 }
 
 Value Interpreter::evaluateIn(Expr& expr, std::shared_ptr<Environment> env) {
-    std::shared_ptr<Environment> previous = environment;
+    EnvironmentRestorer restore{environment, environment};
     environment = std::move(env);
-    try {
-        Value value = evaluate(expr);
-        environment = previous;
-        return value;
-    } catch (...) {
-        environment = previous;
-        throw;
-    }
+    return evaluate(expr);
 }
 
 // expressions
@@ -288,6 +284,11 @@ void Interpreter::visitCallExpr(Call& expr) {
     }
 
     CallLineScope callLine(expr.paren.line); // what a function entered by this call records as the line it was called from
+    if (!function->isNative()) {
+        // Errors from user code always carry a real line, so there is nothing to fix up, and no handler here: a catch-and-rethrow in every call of a deep recursion piles up on the stack on Windows while an error unwinds (see CallFrameScope in call_stack.h).
+        result = function->call(*this, arguments);
+        return;
+    }
     try {
         result = function->call(*this, arguments);
     } catch (const RuntimeError& error) {
@@ -304,6 +305,7 @@ void Interpreter::visitGetExpr(Get& expr) {
     Value object = evaluate(*expr.object);
 
     if (std::holds_alternative<std::shared_ptr<LoxInstance>>(object)) {
+        CallLineScope callLine(expr.name.line); // a getter runs from here: it records this line as where it was called from
         result = std::get<std::shared_ptr<LoxInstance>>(object)->get(expr.name, *this);
         return;
     }
@@ -350,6 +352,7 @@ void Interpreter::visitCompoundSetExpr(CompoundSet& expr) {
     }
     auto instance = std::get<std::shared_ptr<LoxInstance>>(object);
 
+    CallLineScope callLine(expr.name.line); // (for a getter, as in visitGetExpr)
     Value currentValue = instance->get(expr.name, *this);
     Value rhs = evaluate(*expr.value);
     Value newValue = applyArithmeticOp(expr.op.type, expr.op, currentValue, rhs);
@@ -646,6 +649,7 @@ void Interpreter::visitSuperExpr(Super& expr) {
 
     auto bound = method->bind(instance);
     if (method->isGetter()) {
+        CallLineScope callLine(expr.method.line); // (as in visitGetExpr)
         std::vector<Value> noArguments;
         result = bound->call(*this, noArguments); // super.name on a getter runs the superclass's getter on this instance
         return;

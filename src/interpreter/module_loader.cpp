@@ -60,7 +60,7 @@ Value ModuleLoader::load(const std::string& path, const Token& importToken, Inte
         // run(), not interpret(): a runtime error inside the file must reach the importer and stop the program, not be printed here and swallowed (which used to leave a half-run module in the cache and let the importer carry on).
         moduleInterpreter.run(moduleStatements.back());
     } catch (const RuntimeError&) {
-        moduleFrame.keep(); // leave it on the call stack for the handler to read
+        // (moduleFrame stays on the call stack for the handler to read: its scope sees the error passing through.)
         // The file did not finish loading: it is not cached, and it is no longer "currently loading", so a later import of it (the REPL carries on after an error) runs it again instead of being reported as circular.
         currentlyLoading.erase(resolved);
         throw;

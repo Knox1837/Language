@@ -23,5 +23,6 @@ public:
     virtual int maxArity() const { return arity(); }                        // most arguments accepted; only a few natives (sort(arr, comparator)) take a range
     virtual Value call(Interpreter& interpreter, std::vector<Value>& arguments) = 0;
     virtual std::string toString() const = 0;                               // for printing, e.g. "<fn abc>"
+    virtual bool isNative() const { return false; }                         // a built-in: its errors have no source line of their own, so the call expression gives them theirs
     virtual ~Callable() = default;
 };

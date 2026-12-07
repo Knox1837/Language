@@ -22,6 +22,7 @@ public:
 
     int arity() const override;
     int maxArity() const override;
+    bool isNative() const override { return true; }
     Value call(Interpreter& interpreter, std::vector<Value>& arguments) override;
     std::string toString() const override;
 
