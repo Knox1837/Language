@@ -3,6 +3,7 @@
 
 #include "math_lib.h"
 #include "native_function.h"
+#include "../util/basics.h"
 #include <cmath>
 #include <ctime>
 #include <random>
@@ -26,6 +27,14 @@ void registerMathLib(std::shared_ptr<Environment> globals) {
         "clock", 0,
         [](Interpreter&, std::vector<Value>&) -> Value {
             return static_cast<double>(std::clock()) / CLOCKS_PER_SEC;
+        }
+    )});
+
+    // time(): wall-clock seconds since 1970-01-01 UTC, fractional (clock() is CPU time)
+    globals->define("time", Value{std::make_shared<NativeFunction>(
+        "time", 0,
+        [](Interpreter&, std::vector<Value>&) -> Value {
+            return wallClockSeconds();
         }
     )});
 

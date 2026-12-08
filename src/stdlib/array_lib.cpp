@@ -1,6 +1,7 @@
 // array_lib.cpp: implements the built-in array functions (push, pop, length, contains, indexOf, sort, reverse, slice)
 #include "array_lib.h"
 #include "native_function.h"
+#include "../util/basics.h"
 #include "array_callbacks.h"
 #include "../interpreter/array_object.h"
 #include "../interpreter/map_object.h"
@@ -128,6 +129,30 @@ void registerArrayLib(std::shared_ptr<Environment> globals) {
             std::reverse(array->elements.begin(), array->elements.end());
             return args[0];
         }
+    )});
+
+    // range(stop) / range(start, stop) / range(start, stop, step): a new array of numbers, stop excluded; see buildRange() in util/basics.h
+    globals->define("range", Value{std::make_shared<NativeFunction>(
+        "range", 1,
+        [](Interpreter&, std::vector<Value>& args) -> Value {
+            double numbers[3] = {0, 0, 1}; // start, stop, step
+            for (const Value& arg : args) {
+                if (!std::holds_alternative<double>(arg)) throw nativeError("range", "Expected a number argument.");
+            }
+            if (args.size() == 1) {
+                numbers[1] = std::get<double>(args[0]);
+            } else {
+                for (size_t i = 0; i < args.size(); i++) numbers[i] = std::get<double>(args[i]);
+            }
+            std::vector<double> values;
+            std::string error;
+            if (!buildRange(numbers[0], numbers[1], numbers[2], values, error)) throw nativeError("range", error);
+            auto result = std::make_shared<ArrayObject>();
+            result->elements.reserve(values.size());
+            for (double v : values) result->elements.push_back(v);
+            return result;
+        },
+        3
     )});
 
     // slice(arr, start, end): returns a NEW array with elements [start, end), end-exclusive like substring(). Does not mutate the original.

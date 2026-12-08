@@ -1,6 +1,7 @@
 // vm_stdlib.cpp: native functions for the VM. Names, arities and error messages match the tree-walker's stdlib (src/stdlib/) so both engines behave the same.
 #include "vm_stdlib.h"
 #include "../util/number_format.h"
+#include "../util/basics.h"
 #include "vm.h"
 #include "vm_array.h"
 #include "vm_array_lib.h"
@@ -119,6 +120,11 @@ static std::mt19937& rng() {
 static void registerMath(Globals& globals) {
     define(globals, "clock", 0, [](std::vector<VMValue>&, VMValue& result, std::string&) {
         result = static_cast<double>(std::clock()) / CLOCKS_PER_SEC;
+        return true;
+    });
+
+    define(globals, "time", 0, [](std::vector<VMValue>&, VMValue& result, std::string&) {
+        result = wallClockSeconds(); // wall clock, fractional (clock() is CPU time)
         return true;
     });
 
@@ -361,6 +367,28 @@ static void registerString(Globals& globals) {
         return true;
     });
 
+    // ord(s) / chr(n): code point <-> one-character string; see util/basics.h
+    define(globals, "ord", 1, [](std::vector<VMValue>& args, VMValue& result, std::string& error) {
+        if (!needString(args[0], error)) return false;
+        uint32_t codePoint = 0;
+        if (!decodeOneCodePoint(asVMString(args[0]), codePoint)) {
+            error = ordError();
+            return false;
+        }
+        result = static_cast<double>(codePoint);
+        return true;
+    });
+    define(globals, "chr", 1, [](std::vector<VMValue>& args, VMValue& result, std::string& error) {
+        if (!needNumber(args[0], error)) return false;
+        uint32_t codePoint = 0;
+        if (!codePointFromNumber(asVMNumber(args[0]), codePoint)) {
+            error = chrError();
+            return false;
+        }
+        result = encodeCodePoint(codePoint);
+        return true;
+    });
+
     // join(arr, delimiter): the inverse of split(); elements are stringified exactly like str()/print
     define(globals, "join", 2, [](std::vector<VMValue>& args, VMValue& result, std::string& error) {
         if (!isVMArray(args[0])) {
@@ -456,6 +484,30 @@ static void registerType(Globals& globals) {
         result = isVMClosure(args[0]) || isVMNative(args[0]) || isVMClass(args[0]) || isVMBoundMethod(args[0]);
         return true;
     });
+}
+
+// range(stop) / range(start, stop) / range(start, stop, step): a new array of numbers, stop excluded; see buildRange() in util/basics.h
+static void registerRange(Globals& globals) {
+    auto native = std::make_shared<VMNative>("range", 1, [](std::vector<VMValue>& args, VMValue& result, std::string& error) {
+        double numbers[3] = {0, 0, 1}; // start, stop, step
+        for (const VMValue& arg : args) {
+            if (!needNumber(arg, error)) return false;
+        }
+        if (args.size() == 1) {
+            numbers[1] = asVMNumber(args[0]);
+        } else {
+            for (size_t i = 0; i < args.size(); i++) numbers[i] = asVMNumber(args[i]);
+        }
+        std::vector<double> values;
+        if (!buildRange(numbers[0], numbers[1], numbers[2], values, error)) return false;
+        auto out = std::make_shared<VMArray>();
+        out->elements.reserve(values.size());
+        for (double v : values) out->elements.push_back(v);
+        result = out;
+        return true;
+    });
+    native->maxArity = 3;
+    globals["range"] = VMValue{native};
 }
 
 // io
@@ -634,6 +686,7 @@ void registerVMStdlib(std::unordered_map<std::string, VMValue>& globals) {
     registerString(globals);
     registerType(globals);
     registerIo(globals);
+    registerRange(globals);
     registerVMArrayLib(globals); // push, pop, length, ... (the array functions live in their own file)
     registerVMMapLib(globals);   // keys, values, hasKey, remove
     registerGc(globals);         // gc, heapSize

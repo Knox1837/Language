@@ -1,8 +1,8 @@
-// string_lib.cpp: len() also accepts numbers/bools/nil by stringifying first, so it never throws just for "wrong type" the way math functions do
-// but (upper/lower/substring) require an actual string.
+// string_lib.cpp: len() also accepts numbers/bools/nil by stringifying first, so it never throws just for "wrong type" the way math functions do but (upper/lower/substring) require an actual string.
 
 #include "string_lib.h"
 #include "native_function.h"
+#include "../util/basics.h"
 #include "../interpreter/array_object.h"
 #include <algorithm>
 #include <cctype>
@@ -172,8 +172,29 @@ void registerStringLib(std::shared_ptr<Environment> globals) {
         }
     )});
 
-    // join(arr, delimiter) — the inverse of split(); elements are
-    // stringified with the same rules as str()/print
+    // ord(s): the code point of a one-character string (strings hold UTF-8, so "é" is one character though len() says 2)
+    globals->define("ord", Value{std::make_shared<NativeFunction>(
+        "ord", 1,
+        [](Interpreter&, std::vector<Value>& args) -> Value {
+            const std::string& s = requireString("ord", args[0]);
+            uint32_t codePoint = 0;
+            if (!decodeOneCodePoint(s, codePoint)) throw nativeError("ord", ordError());
+            return static_cast<double>(codePoint);
+        }
+    )});
+
+    // chr(n): the one-character string for a code point; the inverse of ord()
+    globals->define("chr", Value{std::make_shared<NativeFunction>(
+        "chr", 1,
+        [](Interpreter&, std::vector<Value>& args) -> Value {
+            if (!std::holds_alternative<double>(args[0])) throw nativeError("chr", "Expected a number argument.");
+            uint32_t codePoint = 0;
+            if (!codePointFromNumber(std::get<double>(args[0]), codePoint)) throw nativeError("chr", chrError());
+            return encodeCodePoint(codePoint);
+        }
+    )});
+
+    // join(arr, delimiter) — the inverse of split(); elements are stringified with the same rules as str()/print
     globals->define("join", Value{std::make_shared<NativeFunction>(
         "join", 2,
         [](Interpreter&, std::vector<Value>& args) -> Value {

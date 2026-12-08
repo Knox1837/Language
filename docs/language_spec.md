@@ -597,6 +597,10 @@ print depth(999);                            // 999: 1000 nested calls is allowe
 - **Use a loop for deep iteration.** A recursion that needs more than 1000 levels
   (summing a long list recursively, say) has to be written as a loop.
 - The limit is the constant `MYLANG_MAX_CALL_DEPTH` in `src/util/call_limit.h`.
+- **A small stack can stop the tree-walker sooner.** It checks its real C++ stack as
+  well, and if that is nearly used up before 1000 calls (a build or platform with a
+  small stack) the call fails the same way with `Stack overflow: out of stack space
+  after N nested calls.` The VM has no such case.
 
 ## Function expressions
 
@@ -921,6 +925,7 @@ globally in every script — no import needed.
 | Function | Signature | Notes |
 |---|---|---|
 | `clock()` | () → number | CPU time in seconds since program start |
+| `time()` | () → number | wall-clock time: seconds since 1970-01-01 00:00 UTC, with the fraction of a second (`clock()` is CPU time, so use `time()` for dates and for timing waits) |
 | `abs(x)` | number → number | |
 | `sqrt(x)` | number → number | error if `x < 0` |
 | `pow(x, y)` | number, number → number | |
@@ -942,6 +947,8 @@ globally in every script — no import needed.
 | `upper(s)` / `lower(s)` | string → string | |
 | `substring(s, start, end)` | string, number, number → string | end-exclusive, like Python's `s[start:end]` |
 | `charAt(s, i)` | string, number → string | single character as a 1-length string |
+| `ord(s)` | string → number | the Unicode code point of a one-character string: `ord("A")` is 65, `ord("€")` is 8364. Error unless `s` is exactly one character |
+| `chr(n)` | number → string | the one-character string for a code point, the inverse of `ord`: `chr(65)` is `"A"`, `chr(8364)` is `"€"`. `n` must be an integer from 0 to 1114111 and not a surrogate (55296 to 57343) |
 | `find(s, sub)` | string, string → number | index of first occurrence, or `-1`; named `find` (not `indexOf`) to avoid colliding with the array function of the same concept |
 | `startsWith(s, prefix)` / `endsWith(s, suffix)` | string, string → bool | |
 | `trim(s)` | string → string | strips leading/trailing whitespace |
@@ -958,6 +965,7 @@ globally in every script — no import needed.
 | `push(arr, x)` | array, any → number | appends in place, returns new length |
 | `pop(arr)` | array → any | removes & returns the last element; error if empty |
 | `length(arr)` | array → number | number of elements (separate from `len`, which is string-only); also accepts maps — see Maps section below |
+| `range(stop)` / `range(start, stop)` / `range(start, stop, step)` | numbers → array | a new array of numbers from `start` (default 0) up to but not including `stop`, going up by `step` (default 1); a negative step counts down; empty if there is nothing to count. See below |
 | `contains(arr, x)` | array, any → bool | true if `x` appears anywhere in the array |
 | `indexOf(arr, x)` | array, any → number | first matching index, or `-1` |
 | `sort(arr)` | array → array | ascending, **in place**, stable (Timsort); numbers-only or strings-only (mixed types error, and nothing is moved); a NaN sorts after every other number; an array of fewer than two elements is accepted whatever it holds |
@@ -996,6 +1004,32 @@ comparator). Each also works as a method: `arr.map(f)`, `arr.filter(f)`,
 - An error inside a callback stops the program and is reported once, with the
   line of the callback.
 - Both forms of `sort` use Timsort: it is stable, it needs only about `n` comparisons for an array that is already sorted or reversed, and at most about `n log n` for any array. Calling `cmp` fewer times matters when `cmp` is a script function.
+
+**`range`, `ord`/`chr` and `time` in detail**
+
+```
+print range(5);                // [0, 1, 2, 3, 4]
+print range(2, 6);             // [2, 3, 4, 5]
+print range(5, 0, -2);         // [5, 3, 1]
+print range(0, 1, 0.25);       // [0, 0.25, 0.5, 0.75]
+for (var i in range(3)) print i;
+```
+
+- `range` builds the whole array at once (there are no lazy sequences), so it is
+  refused above 10000000 elements: `range() would create more than 10000000
+  elements.` (kind `"limit"`). For a longer count use a `for` loop.
+- Each element is `start + i * step`, not a running sum, so a fractional step does
+  not drift (`range(0, 1, 0.1)` has 10 elements). The arguments must be numbers
+  and finite; a step of 0 is `range() step must not be zero.`
+- Strings hold UTF-8 text, so a "character" for `ord` and `chr` is a code point,
+  which may be several bytes: `len(chr(233))` is 2 (the same string as the
+  literal `"é"`). `ord` accepts exactly one well-formed character: `ord("ab")`,
+  `ord("")` and `ord("é"[0])` (half a character) are errors, and so are
+  `chr(-1)`, `chr(1.5)` and `chr(55296)`. `ord(chr(n)) == n` always holds when
+  `chr(n)` succeeds. To walk the bytes of a string, index it (`s[i]`) as before.
+- `time()` is the only function that reads the date, so a script that prints it
+  is not repeatable; to measure how long something takes, subtract two `time()`
+  values.
 
 **Maps**
 
@@ -1274,13 +1308,13 @@ try {
 | Kind | What went wrong | Examples |
 |---|---|---|
 | `"type"` | a value of the wrong type | `1 + "a"`, `-"a"`, spreading a non-array (`f(...5)`), `len(5)`, calling a number, `[1]["a"]`, `for (var x in 42)`, `nil[0]`, `s[0] = "x"` on a string |
-| `"value"` | the right type, but a value the operation can't accept | `1 / 0`, `1 % 0`, `sqrt(-1)`, `randomInt(5, 1)`, `split(s, "")`, `replace(s, "", x)`, a NaN map key |
+| `"value"` | the right type, but a value the operation can't accept | `1 / 0`, `1 % 0`, `sqrt(-1)`, `randomInt(5, 1)`, `split(s, "")`, `replace(s, "", x)`, a NaN map key, `range(0, 5, 0)`, `chr(-1)`, `ord("ab")` |
 | `"range"` | a position that does not exist | `[1, 2][5]`, `"abc"[9]`, `pop([])`, `exit(3000000000)` |
 | `"key"` | a map key that is not there | `{"a": 1}["b"]` |
 | `"name"` | a name that is not defined | an undefined variable, property or method |
 | `"arity"` | the wrong number of arguments | `len()`, calling a two-parameter function with one argument |
 | `"io"` | a file or folder operation failed | `readFile("missing.txt")`, writing into a missing folder, `listDir` of a file, `removeDir` of a full folder |
-| `"limit"` | an internal limit was reached | calls nested more than 1000 deep (`def f() { return f(); }`) |
+| `"limit"` | an internal limit was reached | calls nested more than 1000 deep (`def f() { return f(); }`), `range(0, 1e9)` |
 | `"import"` | an import failed | a file that cannot be opened or compiled, a circular import |
 | `"user"` | raised by `error(value)` or `assert`, with any value | `error("boom")`, `error(42)`, `assert(false)` |
 | `"other"` | anything else (internal errors) | |

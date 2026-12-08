@@ -1961,3 +1961,37 @@ growing its stack until the OS killed it).
   still unbounded: a very deeply nested expression or block in the source (the parser and
   the evaluator recurse), and printing, comparing or hashing a structure that contains
   itself.
+
+## Design note: range, ord, chr, time
+
+Four small built-ins. `type()` already gives a value's type name, so no `typeof` was added.
+
+- **One implementation.** The logic is in `src/util/basics.h` (`buildRange`, `decodeOneCodePoint`,
+  `codePointFromNumber`, `encodeCodePoint`, `wallClockSeconds`, and the two error texts), and each
+  engine's built-in is a wrapper that checks argument types and calls it: `range` in `array_lib.cpp`
+  / `registerRange` in `vm_stdlib.cpp`, `ord`/`chr` next to `split`/`join` in the string libraries,
+  `time` next to `clock`. The messages and results are therefore identical by construction, and the
+  one test runs on both.
+- **`range` takes 1 to 3 arguments** (`arity` 1, `maxArity` 3 in both engines, so a wrong count is the
+  usual `Expected 1 to 3 arguments but got N.`). It returns a real array, eagerly. Each element is
+  `start + i * step` (so `range(0, 1, 0.1)` has 10 elements; summing would overshoot to 11 because
+  the sum reaches 0.9999999999999999). It stops at the first element that reaches `stop`, in the
+  direction of the step. It is capped at `kMaxRangeLength` (10,000,000) with a check against
+  `(stop - start) / step` before anything is allocated, so a typo like `range(1e9)` is a clean
+  error rather than the process running out of memory. The cap is an error of kind `"limit"`.
+- **`ord` / `chr` work on code points, not bytes.** Strings are byte strings that hold UTF-8, so
+  `chr(233)` is the same two-byte string as the literal `"é"`, and `ord("€")` is 8364. The decoder
+  is strict (rejects overlong forms, surrogates, values above U+10FFFF, truncated or extra bytes), which
+  makes `ord(chr(n)) == n` hold for every `n` that `chr` accepts and `chr(ord(s)) == s` for every `s`
+  that `ord` accepts. Choosing bytes instead (`chr(233)` a lone 0xE9) would have kept `ord(s[i])` working on
+  non-ASCII text but produced invalid UTF-8 on output; `s[i]` still reads single bytes as before.
+- **`time()`** is the wall clock (`std::chrono::system_clock`) in seconds since the Unix epoch, as a
+  double (sub-microsecond digits are beyond a double's precision at that size, which is fine).
+  `clock()` stays CPU time. It is the first built-in whose result can't be pinned in a test, so the test
+  only checks properties (a number, after 2020, not going backwards, and unlike `clock()`).
+- **Error kinds.** The new messages are classified in `error_kind.h`: `ord() argument`, `chr() argument`,
+  `range() arguments` and `range() step` are `"value"`, `range() would create` is `"limit"`. A
+  non-number or non-string argument keeps the existing `Expected a number argument.` /
+  `Expected a string argument.` (`"type"`).
+- **Not done.** `typeof` (use `type`), a lazy `range` for for-in loops (it would need an iterator
+  protocol), `sleep`, date formatting, and an `ord`/`chr` for single bytes.

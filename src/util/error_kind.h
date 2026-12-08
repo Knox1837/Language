@@ -25,7 +25,8 @@ inline std::string classifyError(const std::string& message) {
         {"Division by zero", "value"}, {"Modulo by zero", "value"}, {"Cannot take the square root", "value"},
         {"Argument must be positive", "value"}, {"min must not be greater", "value"}, {"delimiter must not be empty", "value"},
         {"old string must not be empty", "value"}, {"Invalid number:", "value"}, {"Number out of range:", "value"},
-        {"Map key can't be NaN", "value"},
+        {"Map key can't be NaN", "value"}, {"ord() argument", "value"}, {"chr() argument", "value"},
+        {"range() arguments", "value"}, {"range() step", "value"},
         // a position that does not exist
         {"Array index out of range", "range"}, {"Index out of range", "range"}, {"String index out of range", "range"},
         {"Cannot pop from an empty array", "range"}, {"Exit code is out of range", "range"},
@@ -34,7 +35,7 @@ inline std::string classifyError(const std::string& message) {
         // a name that is not defined
         {"Undefined ", "name"},
         // an internal limit was reached (too many nested calls)
-        {"Stack overflow", "limit"},
+        {"Stack overflow", "limit"}, {"range() would create", "limit"},
         // files
         {"Could not open file", "io"}, {"Could not delete", "io"}, {"Could not read file", "io"}, {"Could not write to file", "io"},
         {"Could not list folder", "io"}, {"Could not create folder", "io"}, {"Could not remove folder", "io"}, {"Could not rename", "io"}, {"Could not copy", "io"},
