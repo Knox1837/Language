@@ -2,6 +2,8 @@
 // Both ExprVisitor (to compute values) and StmtVisitor (to execute statements). Same "visitor stores result internally" pattern  as ASTPrinter
 #pragma once
 #include <memory>
+#include <string>
+#include <unordered_map>
 #include <vector>
 #include "../ast/expr.h"
 #include "../ast/stmt.h"
@@ -14,7 +16,8 @@ class ModuleLoader; // forward declared to avoid a circular include with module_
 
 class Interpreter : public ExprVisitor, public StmtVisitor {
 public:
-    Interpreter();
+    // `errorClassesFrom`: an interpreter whose built-in error classes (Error, TypeError, ...) this one should share instead of defining its own. ModuleLoader passes the importing interpreter, so an error object made inside an imported file is of the same class as the importer's `Error`, and a typed catch recognises it.
+    explicit Interpreter(const Interpreter* errorClassesFrom = nullptr);
     ~Interpreter(); // defined in interpreter.cpp, where ModuleLoader is a complete type (needed because unique_ptr<ModuleLoader>'s destructor requires the full definition, which this header only forward-declares)
 
     // Exposes the global scope so ModuleLoader can wrap it in a ModuleObject after running an imported file's top-level code.
@@ -78,12 +81,18 @@ public:
     void visitContinueStmt(ContinueStmt& stmt) override;
     void visitForInStmt(ForInStmt& stmt) override;
     void visitTryStmt(TryStmt& stmt) override;
+    void visitThrowStmt(ThrowStmt& stmt) override;
     void runTryCatch(TryStmt& stmt); // the try body and the catch, without the finally
 
 private:
     // `break` and `continue` do not throw: they set this flag, every enclosing block stops executing as soon as it sees the flag set, and the nearest enclosing loop reads it and resets it. (`return` uses an exception because it has to cross function calls; these never leave their function, so a flag is enough and costs nothing when unused.)
     enum class LoopSignal { NONE, BREAK, CONTINUE };
     LoopSignal loopSignal = LoopSignal::NONE;
+
+    // The built-in error classes by name (see util/error_classes.h), found once after the prelude that defines them has run (or taken from another interpreter). A typed catch compares against these, not against the global variables of the same names, which a program may reassign.
+    std::unordered_map<std::string, std::shared_ptr<LoxClass>> errorClasses;
+    std::vector<StmtPtr> preludeStatements; // the prelude's AST, kept alive because the error classes' methods point into it
+    void installErrorClasses();
 
     std::shared_ptr<Environment> environment; // current scope; starts as globals
     std::shared_ptr<ModuleLoader> moduleLoader; // shared across the whole import graph, not per-file

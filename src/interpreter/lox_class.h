@@ -21,6 +21,12 @@ public:
     // Same walk up the superclass chain, for the `static` methods (called on the class, never bound to an instance).
     std::shared_ptr<UserFunction> findStaticMethod(const std::string& methodName);
 
+    // Is `ancestor` this class or one of its superclasses? (Identity, not name.) Used by typed catch clauses.
+    bool isSubclassOf(const LoxClass* ancestor) const;
+    // Does this class descend from the built-in `Error`? Instances of such classes print as "Name: message".
+    bool isErrorClass() const;
+    bool isErrorBase = false; // set on the built-in Error class itself, once the prelude has defined it
+
     int arity() const override;   // arity of init() if defined, else 0
     int maxArity() const override; // most init() accepts, else 0
     Value call(Interpreter& interpreter, std::vector<Value>& arguments) override; // constructs an instance

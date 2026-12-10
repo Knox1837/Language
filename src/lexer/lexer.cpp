@@ -14,7 +14,7 @@ const std::unordered_map<std::string, TokenType> Lexer::keywords = {
     {"return", TokenType::RETURN}, {"var", TokenType::VAR},
     {"print", TokenType::PRINT}, {"class", TokenType::CLASS}, {"this", TokenType::THIS},
     {"super", TokenType::SUPER},
-    {"import", TokenType::IMPORT}, {"as", TokenType::AS}, {"in", TokenType::IN}, {"try", TokenType::TRY}, {"catch", TokenType::CATCH}, {"finally", TokenType::FINALLY},
+    {"import", TokenType::IMPORT}, {"as", TokenType::AS}, {"in", TokenType::IN}, {"try", TokenType::TRY}, {"catch", TokenType::CATCH}, {"finally", TokenType::FINALLY}, {"throw", TokenType::THROW},
     {"switch", TokenType::SWITCH}, {"case", TokenType::CASE}, {"default", TokenType::DEFAULT}, {"static", TokenType::STATIC},
 };
 

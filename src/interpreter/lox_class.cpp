@@ -25,6 +25,20 @@ std::shared_ptr<UserFunction> LoxClass::findMethod(const std::string& methodName
     return nullptr;
 }
 
+bool LoxClass::isSubclassOf(const LoxClass* ancestor) const {
+    for (const LoxClass* klass = this; klass != nullptr; klass = klass->superclass.get()) {
+        if (klass == ancestor) return true;
+    }
+    return false;
+}
+
+bool LoxClass::isErrorClass() const {
+    for (const LoxClass* klass = this; klass != nullptr; klass = klass->superclass.get()) {
+        if (klass->isErrorBase) return true;
+    }
+    return false;
+}
+
 int LoxClass::arity() const {
     // const_cast is safe here: findMethod only reads the methods map.
     auto* self = const_cast<LoxClass*>(this);

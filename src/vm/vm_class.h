@@ -27,6 +27,22 @@ public:
         return nullptr;
     }
 
+    // Is `ancestor` this class or one of its superclasses? (Identity, not name.) Used by typed catch clauses.
+    bool isSubclassOf(const VMClass* ancestor) const {
+        for (const VMClass* klass = this; klass != nullptr; klass = klass->superclass.get()) {
+            if (klass == ancestor) return true;
+        }
+        return false;
+    }
+    // Does this class descend from the built-in Error? Instances of such classes print as "Name: message".
+    bool isErrorClass() const {
+        for (const VMClass* klass = this; klass != nullptr; klass = klass->superclass.get()) {
+            if (klass->isErrorBase) return true;
+        }
+        return false;
+    }
+    bool isErrorBase = false; // set on the built-in Error class itself, once the prelude has defined it
+
     // Same walk up the chain, for the static methods (a subclass inherits its parent's).
     std::shared_ptr<VMClosure> findStaticMethod(const std::string& methodName) const {
         for (const VMClass* klass = this; klass != nullptr; klass = klass->superclass.get()) {

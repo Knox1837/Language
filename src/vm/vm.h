@@ -57,6 +57,9 @@ private:
     // The main script's module; its globals are the "global variables" of the top-level script (flat, keyed by name: globals never had real lexical scoping, only locals did).
     // It outlives every REPL line. Imported files get their own VMModule, found through moduleCache.
     std::shared_ptr<VMModule> mainModule;
+    // The built-in error classes by name (see util/error_classes.h), found once after the prelude that defines them has run. A typed catch compares against these, not against the global variables of the same names, which a program may reassign. Held here by shared_ptr, which the collector counts as a root.
+    std::unordered_map<std::string, std::shared_ptr<VMClass>> errorClasses;
+    void installErrorClasses();
 
     std::string moduleBaseDir;
     bool hasModuleBaseDir = false;

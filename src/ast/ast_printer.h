@@ -47,6 +47,7 @@ public:
     void visitContinueStmt(ContinueStmt& stmt) override;
     void visitForInStmt(ForInStmt& stmt) override;
     void visitTryStmt(TryStmt& stmt) override;
+    void visitThrowStmt(ThrowStmt& stmt) override;
 
 private:
     std::string result; // visit methods write here; print() reads it back out
