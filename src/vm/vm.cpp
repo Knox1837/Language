@@ -3,6 +3,7 @@
 #include "compiler.h"
 #include "gc.h"
 #include "../util/error_kind.h"
+#include "../util/error_classes.h"
 #include "vm_array.h"
 #include "vm_array_lib.h"
 #include "vm_class.h"
@@ -20,6 +21,25 @@
 VM::VM() {
     mainModule = std::make_shared<VMModule>();
     registerVMStdlib(mainModule->globals);
+    installErrorClasses();
+}
+
+// Defines Error and its subclasses by running the prelude (mylang source, see util/error_classes.h) as a script in the main module, then remembers the classes by name.
+void VM::installErrorClasses() {
+    Compiler compiler;
+    std::shared_ptr<VMFunction> script = compiler.compile(errorPreludeSource());
+    auto closure = std::make_shared<VMClosure>();
+    closure->function = script;
+    closure->module = mainModule.get();
+    push(VMValue{closure});
+    frames.push_back(CallFrame{closure, 0, 0, nullptr});
+    run();
+    frames.clear();
+    stack.clear();
+    for (const char* name : kErrorClassNames) {
+        errorClasses[name] = asVMClass(mainModule->globals.at(name));
+    }
+    errorClasses.at("Error")->isErrorBase = true;
 }
 
 namespace {
@@ -834,6 +854,38 @@ InterpretResult VM::runLoop(size_t baseFrames) {
                 errorPending = true;
                 return InterpretResult::RUNTIME_ERROR;
             }
+            case OpCode::OP_THROW: {
+                raiseError(pop());
+                return InterpretResult::RUNTIME_ERROR;
+            }
+            case OpCode::OP_CATCH_MATCH: {
+                VMValue type = pop();
+                VMValue info = pop();
+                VMValue value = pop();
+                if (!isVMClass(type)) {
+                    runtimeError("A catch type must be a class.");
+                    return InterpretResult::RUNTIME_ERROR;
+                }
+                const std::string kind = std::get<std::string>(asVMMap(info)->entries.at(MapKey(std::string("kind"))));
+                const bool thrownInstance = kind == "user" && isVMInstance(value);
+                std::shared_ptr<VMClass> errorClass;
+                if (thrownInstance) {
+                    errorClass = asVMInstance(value)->klass;
+                } else if (kind != "user") {
+                    auto found = errorClasses.find(errorClassNameForKind(kind));
+                    if (found != errorClasses.end()) errorClass = found->second;
+                }
+                if (!errorClass || !errorClass->isSubclassOf(asVMClass(type).get())) {
+                    push(VMValue{});
+                } else if (thrownInstance) {
+                    push(value);
+                } else {
+                    auto object = std::make_shared<VMInstance>(errorClass);
+                    object->fields["message"] = value;
+                    push(VMValue{object});
+                }
+                break;
+            }
             case OpCode::OP_ITER_PREP: {
                 if (isVMArray(peekStack(0))) break;  // an array is walked as it is
                 if (isVMString(peekStack(0))) break; // so is a string: OP_ITER_NEXT hands out one byte at a time
@@ -1050,6 +1102,7 @@ InterpretResult VM::runLoop(size_t baseFrames) {
                 auto module = std::make_shared<VMModule>();
                 module->path = resolved;
                 registerVMStdlib(module->globals); // each module has its own copy of the standard library, like the tree-walker's per-module Interpreter
+                for (const auto& entry : errorClasses) module->globals[entry.first] = VMValue{entry.second}; // ...but shares the Error classes, so a typed catch recognises an error made in any file
 
                 auto closure = std::make_shared<VMClosure>();
                 closure->function = script;

@@ -20,7 +20,7 @@ inline std::string classifyError(const std::string& message) {
         {"Can only iterate", "type"}, {"Can only sort", "type"}, {"Can only spread", "type"}, {"Only ", "type"}, {"Array index must be", "type"},
         {"String index must be", "type"}, {"Index must be", "type"}, {"Comparator must return", "type"},
         {"Map keys must be", "type"}, {"First argument must be", "type"}, {"start/end must be", "type"},
-        {"Superclass must be", "type"}, {"Strings are immutable", "type"},
+        {"Superclass must be", "type"}, {"A catch type must be", "type"}, {"Strings are immutable", "type"},
         // the right type, but a value the operation can't accept
         {"Division by zero", "value"}, {"Modulo by zero", "value"}, {"Cannot take the square root", "value"},
         {"Argument must be positive", "value"}, {"min must not be greater", "value"}, {"delimiter must not be empty", "value"},

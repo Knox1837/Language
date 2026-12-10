@@ -23,6 +23,11 @@ public:
     // Throws RuntimeError if the class has a getter of that name (a getter can't be assigned).
     void set(const Token& name, const Value& value);
 
+    // Sets a field directly, with no getter check: used to build the error objects for language errors.
+    void setField(const std::string& name, Value value) { fields[name] = std::move(value); }
+    std::shared_ptr<LoxClass> getClass() const { return klass; }
+
+    // "<instance of Name>", or for an instance of a class that descends from Error: "Name: message" (just "Name" when the message is empty).
     std::string toString() const;
 
 private:

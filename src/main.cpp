@@ -11,7 +11,11 @@
 #include "vm/vm.h"
 #include "util/process.h"
 
-static Interpreter interpreter; // persists across REPL lines so variables/functions survive between them
+// Persists across REPL lines so variables/functions survive between them. Built on first use, NOT as a global: constructing an Interpreter lexes and parses the error-class prelude, which needs the lexer's keyword table, and a global here could be constructed before that table exists (the order of globals across files is unspecified, and MSVC's differs from g++'s).
+static Interpreter& theInterpreter() {
+    static Interpreter instance;
+    return instance;
+}
 static std::vector<std::vector<StmtPtr>> allStatements; // keeps every parsed AST alive for the program's lifetime
 
 // Returns false if a runtime error stopped the program.
@@ -22,7 +26,7 @@ static bool run(const std::string& source) {
     Parser parser(tokens);
     allStatements.push_back(parser.parse());
 
-    return interpreter.interpret(allStatements.back());
+    return theInterpreter().interpret(allStatements.back());
 }
 
 static int runFile(const std::string& path) {
@@ -38,14 +42,14 @@ static int runFile(const std::string& path) {
     // for predictable behabiour equivalent to pythonic imports
     std::filesystem::path scriptDir = std::filesystem::path(path).parent_path();
     if (scriptDir.empty()) scriptDir = ".";
-    interpreter.setModuleBaseDir(scriptDir.string());
+    theInterpreter().setModuleBaseDir(scriptDir.string());
 
     return run(buffer.str()) ? 0 : 70; // 70 on a runtime error, the same code the VM returns
 }
 
 static void runPrompt() {
     // The REPL has no single script file, so imports resolve relative to the current working directory instead.
-    interpreter.setModuleBaseDir(".");
+    theInterpreter().setModuleBaseDir(".");
 
     std::string line;
     std::cout << "mylang> ";

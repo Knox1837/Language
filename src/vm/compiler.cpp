@@ -428,6 +428,8 @@ void Compiler::statement() {
         continueStatement();
     } else if (match(TokenType::TRY)) {
         tryStatement();
+    } else if (match(TokenType::THROW)) {
+        throwStatement();
     } else if (match(TokenType::LEFT_BRACE)) {
         beginScope();
         block();
@@ -1337,13 +1339,20 @@ Compiler::TryShape Compiler::scanTryShape() const {
         }
         return i;
     };
-    TryShape shape{false, false};
+    TryShape shape{false, false, false};
     size_t i = skipBlock(current);
-    if (i < tokens.size() && tokens[i].type == TokenType::CATCH) {
+    int catches = 0;
+    bool typed = false;
+    while (i < tokens.size() && tokens[i].type == TokenType::CATCH) {
         shape.hasCatch = true;
-        while (i < tokens.size() && tokens[i].type != TokenType::LEFT_BRACE && tokens[i].type != TokenType::END_OF_FILE) i++; // the "(e)" or "(e, info)"
+        catches++;
+        while (i < tokens.size() && tokens[i].type != TokenType::LEFT_BRACE && tokens[i].type != TokenType::END_OF_FILE) {
+            if (tokens[i].type == TokenType::COLON) typed = true; // the "(e)", "(e, info)" or "(e: Class)"
+            i++;
+        }
         i = skipBlock(i);
     }
+    shape.multi = catches > 1 || typed;
     shape.hasFinally = i < tokens.size() && tokens[i].type == TokenType::FINALLY;
     return shape;
 }
@@ -1397,6 +1406,78 @@ void Compiler::emitExit(int targetScopeDepth, int targetTryDepth, ExitMode mode)
     }
 }
 
+void Compiler::throwStatement() {
+    Token keyword = previous();
+    expression();
+    consume(TokenType::SEMICOLON, "Expect ';' after thrown value.");
+    currentChunk().write(OpCode::OP_THROW, keyword.line);
+}
+
+void Compiler::catchClauses() {
+    // The handler has pushed the error value and the info map: they stay on the stack as two hidden locals for every clause to test.
+    if (current_().locals.size() + 6 > 255) errorAt(previous(), "Too many local variables in function.");
+    beginScope();
+    const int line = previous().line;
+    current_().locals.push_back(LocalVar{Token(TokenType::IDENTIFIER, " caught", line), current_().scopeDepth});
+    current_().locals.push_back(LocalVar{Token(TokenType::IDENTIFIER, " caughtinfo", line), current_().scopeDepth});
+    const uint8_t valueSlot = static_cast<uint8_t>(current_().locals.size() - 2);
+    const uint8_t infoSlot = static_cast<uint8_t>(current_().locals.size() - 1);
+
+    std::vector<size_t> endJumps;
+    bool lastTyped = false;
+    while (match(TokenType::CATCH)) {
+        Token keyword = previous();
+        consume(TokenType::LEFT_PAREN, "Expect '(' after 'catch'.");
+        consume(TokenType::IDENTIFIER, "Expect a variable name for the caught error.");
+        Token name = previous();
+        bool typed = false;
+        size_t skip = 0;
+        if (match(TokenType::COLON)) {
+            typed = true;
+            emitByte(OpCode::OP_GET_LOCAL); emitByte(valueSlot);
+            emitByte(OpCode::OP_GET_LOCAL); emitByte(infoSlot);
+            expression(); // the class
+            currentChunk().write(OpCode::OP_CATCH_MATCH, keyword.line); // (the line of the `catch`, as in the tree-walker)
+            skip = emitJump(OpCode::OP_JUMP_IF_FALSE); // the value to bind (or nil) stays on top
+        } else {
+            emitByte(OpCode::OP_GET_LOCAL); emitByte(valueSlot); // an untyped catch binds the thrown value itself
+        }
+        Token infoName = name;
+        bool hasInfo = false;
+        if (match(TokenType::COMMA)) {
+            hasInfo = true;
+            consume(TokenType::IDENTIFIER, "Expect a second variable name for the error's line and trace.");
+            infoName = previous();
+            if (infoName.lexeme == name.lexeme) errorAt(infoName, "The two catch variables must have different names.");
+        }
+        consume(TokenType::RIGHT_PAREN, "Expect ')' after the catch variable.");
+        consume(TokenType::LEFT_BRACE, "Expect '{' before the catch body.");
+
+        beginScope();
+        current_().locals.push_back(LocalVar{name, current_().scopeDepth}); // the value to bind is on top of the stack
+        if (hasInfo) {
+            emitByte(OpCode::OP_GET_LOCAL); emitByte(infoSlot);
+            current_().locals.push_back(LocalVar{infoName, current_().scopeDepth});
+        }
+        beginScope();
+        block();
+        endScope();
+        endScope(); // pops the variable(s)
+        endJumps.push_back(emitJump(OpCode::OP_JUMP));
+        if (typed) {
+            patchJump(skip); // not this clause: drop the nil and try the next
+            emitByte(OpCode::OP_POP);
+        }
+        lastTyped = typed;
+        if (!typed && check(TokenType::CATCH)) {
+            errorAt(keyword, "A catch without a type catches every error, so it must be the last catch.");
+        }
+    }
+    if (lastTyped) emitByte(OpCode::OP_RETHROW); // no clause matched: the error carries on, with the trace it had
+    for (size_t jump : endJumps) patchJump(jump);
+    endScope(); // pops the error value and the info map
+}
+
 void Compiler::tryStatement() {
     // try { body } catch (e) { handler }   or   try { body } catch (e, info) { handler }   or   try { body } finally { cleanup }   or all three.
     TryShape shape = scanTryShape();
@@ -1446,34 +1527,40 @@ void Compiler::tryStatement() {
         endJump = emitJump(OpCode::OP_JUMP);
 
         patchJump(tryJump); // the catch block starts here
-        if (!match(TokenType::CATCH)) {
-            errorAt(peek(), "Expect 'catch' after the try block.");
-            return;
-        }
-        consume(TokenType::LEFT_PAREN, "Expect '(' after 'catch'.");
-        consume(TokenType::IDENTIFIER, "Expect a variable name for the caught error.");
-        Token name = previous();
-        Token infoName = name; // only meaningful when hasInfo
-        bool hasInfo = false;
-        if (match(TokenType::COMMA)) {
-            hasInfo = true;
-            consume(TokenType::IDENTIFIER, "Expect a second variable name for the error's line and trace.");
-            infoName = previous();
-            if (infoName.lexeme == name.lexeme) errorAt(infoName, "The two catch variables must have different names.");
-            currentChunk().code[infoFlag] = 1;
-        }
-        consume(TokenType::RIGHT_PAREN, "Expect ')' after the catch variable.");
-        consume(TokenType::LEFT_BRACE, "Expect '{' before the catch body.");
+        if (shape.multi) {
+            currentChunk().code[infoFlag] = 1; // the handler pushes the error value and then the info map
+            catchClauses();
+            patchJump(endJump);
+        } else {
+            if (!match(TokenType::CATCH)) {
+                errorAt(peek(), "Expect 'catch' after the try block.");
+                return;
+            }
+            consume(TokenType::LEFT_PAREN, "Expect '(' after 'catch'.");
+            consume(TokenType::IDENTIFIER, "Expect a variable name for the caught error.");
+            Token name = previous();
+            Token infoName = name; // only meaningful when hasInfo
+            bool hasInfo = false;
+            if (match(TokenType::COMMA)) {
+                hasInfo = true;
+                consume(TokenType::IDENTIFIER, "Expect a second variable name for the error's line and trace.");
+                infoName = previous();
+                if (infoName.lexeme == name.lexeme) errorAt(infoName, "The two catch variables must have different names.");
+                currentChunk().code[infoFlag] = 1;
+            }
+            consume(TokenType::RIGHT_PAREN, "Expect ')' after the catch variable.");
+            consume(TokenType::LEFT_BRACE, "Expect '{' before the catch body.");
 
-        beginScope();
-        current_().locals.push_back(LocalVar{name, current_().scopeDepth}); // the error value is already in its slot
-        if (hasInfo) current_().locals.push_back(LocalVar{infoName, current_().scopeDepth}); // the info map was pushed right after it
-        beginScope();
-        block();
-        endScope();
-        endScope(); // pops the error value (and the info map)
+            beginScope();
+            current_().locals.push_back(LocalVar{name, current_().scopeDepth}); // the error value is already in its slot
+            if (hasInfo) current_().locals.push_back(LocalVar{infoName, current_().scopeDepth}); // the info map was pushed right after it
+            beginScope();
+            block();
+            endScope();
+            endScope(); // pops the error value (and the info map)
 
-        patchJump(endJump);
+            patchJump(endJump);
+        }
     }
 
     if (!shape.hasFinally) return;

@@ -19,6 +19,7 @@ struct BreakStmt;
 struct ContinueStmt;
 struct ForInStmt;
 struct TryStmt;
+struct ThrowStmt;
 struct SwitchStmt;
 
 struct StmtVisitor {
@@ -36,6 +37,7 @@ struct StmtVisitor {
     virtual void visitContinueStmt(ContinueStmt& stmt) = 0;
     virtual void visitForInStmt(ForInStmt& stmt) = 0;
     virtual void visitTryStmt(TryStmt& stmt) = 0;
+    virtual void visitThrowStmt(ThrowStmt& stmt) = 0;
     virtual void visitSwitchStmt(SwitchStmt& stmt) = 0;
     virtual ~StmtVisitor() = default;
 };
@@ -189,17 +191,33 @@ struct ForInStmt : Stmt {
     void accept(StmtVisitor& visitor) override { visitor.visitForInStmt(*this); }
 };
 
-// try { body } catch (name) { handler }
-// Runs `body`. If a runtime error is raised inside it (by the language, a built-in, or error(value)), the rest of the body is abandoned and `handler` runs with `name` bound to the error: the thrown value for error(value), the message string for anything else. Both bodies are BlockStmts.
+// One `catch` clause: catch (name) { }, catch (name, info) { } or, with a type, catch (name: Class) { }.
+// A clause with a type only takes errors of that class (or a subclass) and binds an error object; one without a type takes every error and binds the thrown value (or the message string of a language error). `type` is an ordinary expression, evaluated when an error is being handled.
+struct CatchClause {
+    Token keyword;                 // the "catch" token, for error reporting
+    Token name;                    // the catch variable
+    ExprPtr type;                  // null: catches every error
+    std::optional<Token> infoName; // the optional last variable: a map {"kind": ..., "line": ..., "trace": [...]} describing the error
+    StmtPtr body;                  // a BlockStmt
+};
+
+// try { body } catch (name) { handler } ... finally { cleanup }
+// Runs `body`. If a runtime error is raised inside it (by the language, a built-in, error(value) or `throw`), the rest of the body is abandoned and the first catch clause that matches the error runs. With no matching clause the error carries on outward, unchanged. The finally body (null when absent) runs however the statement ends. Every body is a BlockStmt.
 struct TryStmt : Stmt {
     StmtPtr tryBody;
-    Token name;        // the catch variable (meaningless when there is no catch)
-    std::optional<Token> infoName; // the optional second catch variable: a map {"kind": ..., "line": ..., "trace": [...]} describing the error
-    StmtPtr catchBody;   // null when the statement is try/finally with no catch
+    std::vector<CatchClause> catches; // in source order; empty for try/finally
     StmtPtr finallyBody; // null when there is no finally
-    TryStmt(StmtPtr tryBody, Token name, std::optional<Token> infoName, StmtPtr catchBody, StmtPtr finallyBody)
-        : tryBody(std::move(tryBody)), name(std::move(name)), infoName(std::move(infoName)), catchBody(std::move(catchBody)), finallyBody(std::move(finallyBody)) {}
+    TryStmt(StmtPtr tryBody, std::vector<CatchClause> catches, StmtPtr finallyBody)
+        : tryBody(std::move(tryBody)), catches(std::move(catches)), finallyBody(std::move(finallyBody)) {}
     void accept(StmtVisitor& visitor) override { visitor.visitTryStmt(*this); }
+};
+
+// throw value;  the same as error(value), as a statement
+struct ThrowStmt : Stmt {
+    Token keyword; // the "throw" token: the error's line
+    ExprPtr value;
+    ThrowStmt(Token keyword, ExprPtr value) : keyword(std::move(keyword)), value(std::move(value)) {}
+    void accept(StmtVisitor& visitor) override { visitor.visitThrowStmt(*this); }
 };
 
 // One clause of a switch: `case a, b:` followed by statements, or `default:` followed by statements. `values` is empty for the default clause. The body is a list of statements that runs in its own scope.

@@ -50,7 +50,7 @@ in        try       catch     switch    case      default
 static
 ```
 
-`in`, `try`, `catch`, `finally`, `switch`, `case`, `default` and `static` are reserved, so they
+`in`, `try`, `catch`, `finally`, `throw`, `switch`, `case`, `default` and `static` are reserved, so they
 can no longer be used as variable or function names.
 
 ## Data types
@@ -1203,6 +1203,41 @@ try {
 - **Not catchable:** syntax errors (the program never starts).
 - **`finally`** (below) runs cleanup code however the `try` ends.
 
+### throw and error classes
+
+`throw value;` raises `value` as an error, exactly like `error(value)` (its kind is
+`"user"`, and an uncaught one reports the line of the `throw`). It is a statement, and
+`throw` is a reserved word.
+
+`Error` is a built-in class: `Error(message)` makes an object whose `message` field is the
+text (default `""`). It prints as `Error: message`, or just `Error` when the message is
+empty. These subclasses exist too, all of them `< Error`: `TypeError`, `ValueError`,
+`RangeError`, `KeyError`, `NameError`, `ArityError`, `IOError`, `LimitError`, `ImportError`.
+You can subclass any of them like any class (`class ParseError < Error {}`); an uncaught
+`throw ParseError("x")` prints `[line N] Runtime error: ParseError: x`.
+
+A catch can name a class: `catch (e: ValueError) { ... }` or `catch (e: ValueError, info) { ... }`.
+Any number of catch clauses may follow one `try`; the first one that matches runs.
+
+- A typed clause matches an error of that class **or a subclass** (`catch (e: Error)` takes
+  every error made from an `Error` object and every language error).
+- A thrown instance belongs to its own class. A language error belongs to the built-in
+  class of its kind (`"type"` is `TypeError`, `"value"` is `ValueError`, `"range"`,
+  `"key"`, `"name"`, `"arity"`, `"io"`, `"limit"` and `"import"` likewise; kind `"other"`
+  is plain `Error`). Any other thrown value (`throw 42;`, `error("text")`) belongs to no
+  class: only an untyped catch takes it.
+- A typed clause binds an **error object**: for a language error, a new instance of the
+  built-in class whose `message` is the error message. An **untyped** `catch (e)` still
+  binds the thrown value, or the message string of a language error, as before.
+- A catch without a type catches every error, so it must be the last clause
+  (`A catch without a type catches every error, so it must be the last catch.`).
+- If no clause matches, the error carries on outward unchanged, with its stack trace,
+  and a `finally` still runs.
+- The class after `:` is an ordinary expression, evaluated when an error is being handled.
+  If it is not a class: `A catch type must be a class.` (kind `"type"`).
+- Imported files share the importer's error classes, so a typed catch recognises an error
+  made anywhere.
+
 ### Finally
 
 ```
@@ -1344,9 +1379,6 @@ of the script the first line already says everything):
 Each of these was checked against both engines. A script that uses one gets
 a parse error, or "Undefined variable" for the names that are not keywords.
 
-- **Error classes:** a caught language error is only its message string (its
-  kind, line and trace are in the second catch variable; there are no error
-  classes you can name in the `catch`).
 - **Beyond whole-file I/O:** no reading a file a piece at a time, no binary
   mode or seeking, no recursive folder delete or copy, no file sizes or dates.
   `readFile` holds the whole file in memory.

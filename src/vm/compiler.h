@@ -131,9 +131,11 @@ private:
     void breakStatement();    // "break" ";"     -> discard the body's locals, jump past the loop
     void continueStatement(); // "continue" ";" -> discard the body's locals, jump to the next iteration
     void emitLoopLocalsCleanup(int loopScopeDepth); // emits the pops / upvalue-closes for every local deeper than loopScopeDepth WITHOUT forgetting them (code after the jump is still compiled in their scope)
+    void throwStatement();    // "throw" expression ";"
+    void catchClauses();      // all the catch clauses of a try that has several or a typed one: the error value and info map are two hidden locals; each typed clause tests them with OP_CATCH_MATCH; OP_RETHROW when none matched
     void tryStatement();      // "try" block ( "catch" "(" IDENTIFIER ( "," IDENTIFIER )? ")" block )? ( "finally" block )?
     // What follows the try block that starts at the current token, found by skipping braces, since `break` and `return` inside the try body are compiled before the catch and finally are reached.
-    struct TryShape { bool hasCatch; bool hasFinally; };
+    struct TryShape { bool hasCatch; bool hasFinally; bool multi; }; // multi: more than one catch clause, or a typed one (compiled by catchClauses())
     TryShape scanTryShape() const;
     // What a break/continue/return does to leave for a target: `mode` says which. Runs the finally of every try it leaves, innermost first.
     enum class ExitMode { JUMP, RETURN_VALUE, RETURN_THIS };

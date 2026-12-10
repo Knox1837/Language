@@ -209,6 +209,7 @@ StmtPtr Parser::statement() {
     if (match({TokenType::BREAK})) return breakStatement();
     if (match({TokenType::CONTINUE})) return continueStatement();
     if (match({TokenType::TRY})) return tryStatement();
+    if (match({TokenType::THROW})) return throwStatement();
     if (match({TokenType::LEFT_BRACE})) {
         return std::make_unique<BlockStmt>(block());
     }
@@ -363,32 +364,42 @@ StmtPtr Parser::forInStatement() {
 
 StmtPtr Parser::tryStatement() {
     consume(TokenType::LEFT_BRACE, "Expect '{' after 'try'.");
-    Token tryKeyword = previous(); // the "{" was consumed; "try" is two back, but only its line is needed, and the "{" is on it in all but odd layouts
     StmtPtr tryBody = std::make_unique<BlockStmt>(block());
 
-    Token name(TokenType::IDENTIFIER, "", tryKeyword.line); // stays empty when there is no catch
-    std::optional<Token> infoName;
-    StmtPtr catchBody;
+    std::vector<CatchClause> catches;
     StmtPtr finallyBody;
-    if (!check(TokenType::FINALLY)) {
+    if (!check(TokenType::CATCH) && !check(TokenType::FINALLY)) {
         consume(TokenType::CATCH, "Expect 'catch' or 'finally' after the try block.");
     }
-    if (previous().type == TokenType::CATCH) {
+    while (match({TokenType::CATCH})) {
+        CatchClause clause{previous(), Token(TokenType::IDENTIFIER, "", previous().line), nullptr, std::nullopt, nullptr};
+        if (!catches.empty() && !catches.back().type) {
+            error(catches.back().keyword, "A catch without a type catches every error, so it must be the last catch.");
+        }
         consume(TokenType::LEFT_PAREN, "Expect '(' after 'catch'.");
-        name = consume(TokenType::IDENTIFIER, "Expect a variable name for the caught error.");
+        clause.name = consume(TokenType::IDENTIFIER, "Expect a variable name for the caught error.");
+        if (match({TokenType::COLON})) clause.type = expression();
         if (match({TokenType::COMMA})) {
-            infoName = consume(TokenType::IDENTIFIER, "Expect a second variable name for the error's line and trace.");
-            if (infoName->lexeme == name.lexeme) error(*infoName, "The two catch variables must have different names.");
+            clause.infoName = consume(TokenType::IDENTIFIER, "Expect a second variable name for the error's line and trace.");
+            if (clause.infoName->lexeme == clause.name.lexeme) error(*clause.infoName, "The two catch variables must have different names.");
         }
         consume(TokenType::RIGHT_PAREN, "Expect ')' after the catch variable.");
         consume(TokenType::LEFT_BRACE, "Expect '{' before the catch body.");
-        catchBody = std::make_unique<BlockStmt>(block());
+        clause.body = std::make_unique<BlockStmt>(block());
+        catches.push_back(std::move(clause));
     }
     if (match({TokenType::FINALLY})) {
         consume(TokenType::LEFT_BRACE, "Expect '{' before the finally body.");
         finallyBody = std::make_unique<BlockStmt>(block());
     }
-    return std::make_unique<TryStmt>(std::move(tryBody), std::move(name), std::move(infoName), std::move(catchBody), std::move(finallyBody));
+    return std::make_unique<TryStmt>(std::move(tryBody), std::move(catches), std::move(finallyBody));
+}
+
+StmtPtr Parser::throwStatement() {
+    Token keyword = previous();
+    ExprPtr value = expression();
+    consume(TokenType::SEMICOLON, "Expect ';' after thrown value.");
+    return std::make_unique<ThrowStmt>(std::move(keyword), std::move(value));
 }
 
 StmtPtr Parser::returnStatement() {

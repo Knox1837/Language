@@ -38,7 +38,16 @@ static std::string stringifyImpl(const VMValue& value, std::vector<const void*>&
     if (isVMFunction(value)) return functionLabel(asVMFunction(value)->name);
     if (isVMNative(value)) return "<native fn " + asVMNative(value)->name + ">";
     if (isVMClass(value)) return "<class " + asVMClass(value)->name + ">";
-    if (isVMInstance(value)) return "<instance of " + asVMInstance(value)->klass->name + ">";
+    if (isVMInstance(value)) {
+        auto instance = asVMInstance(value);
+        if (instance->klass->isErrorClass()) {
+            // an Error object prints as "Name: message" (just "Name" when the message is empty)
+            auto message = instance->fields.find("message");
+            std::string text = message == instance->fields.end() ? "" : stringifyImpl(message->second, visiting);
+            return text.empty() ? instance->klass->name : instance->klass->name + ": " + text;
+        }
+        return "<instance of " + instance->klass->name + ">";
+    }
     if (isVMModule(value)) return "<module>";
     if (isVMBoundMethod(value)) return functionLabel(asVMBoundMethod(value)->method->function->name); // a bound method prints like the plain function, as in the tree-walker
     if (isVMArray(value)) {

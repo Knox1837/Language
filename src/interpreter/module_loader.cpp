@@ -25,7 +25,7 @@ std::string ModuleLoader::resolvePath(const std::string& path, const std::string
     return ec ? resolved.string() : canonical.string();
 }
 
-Value ModuleLoader::load(const std::string& path, const Token& importToken, Interpreter& /*hostInterpreter*/, const std::string& fromDir) {
+Value ModuleLoader::load(const std::string& path, const Token& importToken, Interpreter& hostInterpreter, const std::string& fromDir) {
     std::string resolved = resolvePath(path, fromDir);
 
     auto cached = cache.find(resolved);
@@ -53,7 +53,7 @@ Value ModuleLoader::load(const std::string& path, const Token& importToken, Inte
     Parser parser(tokens, std::filesystem::path(resolved).parent_path().string());
     moduleStatements.push_back(parser.parse());
     // moduleStatements.back() is a vector of StmtPtr, which are smart pointers to the AST nodes. We keep this vector alive for the lifetime of the program to ensure that any functions or closures defined in the imported module can still reference their AST nodes.
-    Interpreter moduleInterpreter;
+    Interpreter moduleInterpreter(&hostInterpreter); // shares the importer's Error classes
     moduleInterpreter.setSharedModuleLoader(shared_from_this());
     CallFrameScope moduleFrame(traceModuleLabel(resolved), importToken.line); // the file's top-level code is a frame in stack traces
     try {

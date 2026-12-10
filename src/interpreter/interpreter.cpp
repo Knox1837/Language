@@ -14,13 +14,39 @@
 #include "call_stack.h"
 #include "../util/trace.h"
 #include "../util/error_kind.h"
+#include "../util/error_classes.h"
+#include "../lexer/lexer.h"
+#include "../parser/parser.h"
 #include "../stdlib/stdlib.h"
 #include <iostream>
 #include <cmath>
 
-Interpreter::Interpreter() {
+Interpreter::Interpreter(const Interpreter* errorClassesFrom) {
     environment = std::make_shared<Environment>(); // the global scope
     registerStdlib(environment); // clock, abs, sqrt, len, upper, input, etc.
+
+    if (errorClassesFrom) {
+        // An imported file's interpreter shares the importer's error classes, so an error object made in either is of the one `Error` and a typed catch recognises it.
+        errorClasses = errorClassesFrom->errorClasses;
+        for (const char* name : kErrorClassNames) {
+            environment->define(name, Value{std::static_pointer_cast<Callable>(errorClasses.at(name))});
+        }
+    } else {
+        installErrorClasses();
+    }
+}
+
+// Defines Error and its subclasses by running the prelude (mylang source, see util/error_classes.h), then remembers the classes by name.
+void Interpreter::installErrorClasses() {
+    Lexer lexer(errorPreludeSource());
+    Parser parser(lexer.scanTokens());
+    preludeStatements = parser.parse();
+    run(preludeStatements);
+    for (const char* name : kErrorClassNames) {
+        Value value = environment->get(Token(TokenType::IDENTIFIER, name, 0));
+        errorClasses[name] = std::dynamic_pointer_cast<LoxClass>(std::get<std::shared_ptr<Callable>>(value));
+    }
+    errorClasses.at("Error")->isErrorBase = true;
 }
 
 Interpreter::~Interpreter() = default; // must live here, not the header — see interpreter.h's comment
@@ -470,46 +496,90 @@ void Interpreter::visitTryStmt(TryStmt& stmt) {
     if (pendingReturn) throw *pendingReturn;
 }
 
+void Interpreter::visitThrowStmt(ThrowStmt& stmt) {
+    Value value = evaluate(*stmt.value);
+    throw makeThrownError(stmt.keyword, value); // exactly error(value), with the line of the `throw`
+}
+
+// The try body and the catch clauses, without the finally. Nothing but copying the error happens inside the `catch` block below: on MSVC a catch block runs on top of the stack that threw, so work done there (and a rethrow from there) would pile up on a deep recursion.
 void Interpreter::runTryCatch(TryStmt& stmt) {
-    std::shared_ptr<Environment> savedEnvironment = environment;
-    const size_t stackDepth = callStack().size(); // the frames below this are still running when the handler does
-    if (!stmt.catchBody) {
+    if (stmt.catches.empty()) {
         execute(*stmt.tryBody); // try/finally: errors are not caught here
         return;
     }
+    std::shared_ptr<Environment> savedEnvironment = environment;
+    const size_t stackDepth = callStack().size(); // the frames below this are still running when the handler does
+    std::optional<RuntimeError> caught;
     try {
         execute(*stmt.tryBody);
-        return; // no error (a `return`, which travels as a ReturnException, and `break`/`continue`, which set loopSignal, pass straight through)
     } catch (const RuntimeError& error) {
-        environment = savedEnvironment; // normally already restored by the blocks the error unwound through; be certain
-        Value caught = error.thrown ? *error.thrown : Value{std::string(error.what())};
+        caught = error; // (a `return`, which travels as a ReturnException, and `break`/`continue`, which set loopSignal, pass straight through)
+    }
+    if (!caught) return;
+    environment = savedEnvironment; // normally already restored by the blocks the error unwound through; be certain
+    const RuntimeError& error = *caught;
+    const int errorLine = error.token.line;
 
-        // The second catch variable, if there is one: {"kind": what sort of error, "line": where it was raised, "trace": [...]}. Built now, while the frames the error passed through are still on the call stack; then they are cut away.
+    // The trace as it stands now, while the frames the error passed through are still on the call stack; they are cut away next, and put back if no clause takes the error.
+    bool needsInfo = false;
+    for (const CatchClause& clause : stmt.catches) if (clause.infoName) needsInfo = true;
+    std::vector<TraceEntry> trace;
+    if (needsInfo) trace = currentTrace(errorLine);
+    std::vector<CallInfo> pendingFrames(callStack().begin() + stackDepth, callStack().end());
+    callStack().resize(stackDepth);
+
+    // What class the error is, for a typed clause: a thrown instance, its own class; a language error, the built-in class of its kind; any other thrown value has none.
+    std::shared_ptr<LoxClass> errorClass;
+    const std::string kind = error.thrown ? "user" : classifyError(error.what());
+    if (error.thrown) {
+        if (auto* instance = std::get_if<std::shared_ptr<LoxInstance>>(&*error.thrown)) errorClass = (*instance)->getClass();
+    } else {
+        auto found = errorClasses.find(errorClassNameForKind(kind));
+        if (found != errorClasses.end()) errorClass = found->second;
+    }
+
+    for (CatchClause& clause : stmt.catches) {
+        Value bound = error.thrown ? *error.thrown : Value{std::string(error.what())}; // an untyped catch gets the thrown value, or the message string
+        if (clause.type) {
+            Value typeValue = evaluate(*clause.type);
+            std::shared_ptr<LoxClass> typeClass;
+            if (auto* callable = std::get_if<std::shared_ptr<Callable>>(&typeValue)) typeClass = std::dynamic_pointer_cast<LoxClass>(*callable);
+            if (!typeClass) throw RuntimeError(clause.keyword, "A catch type must be a class.");
+            if (!errorClass || !errorClass->isSubclassOf(typeClass.get())) continue;
+            if (error.thrown) {
+                bound = *error.thrown;
+            } else {
+                auto object = std::make_shared<LoxInstance>(errorClass);
+                object->setField("message", Value{std::string(error.what())});
+                bound = Value{object};
+            }
+        }
+
         std::optional<Value> info;
-        if (stmt.infoName) {
+        if (clause.infoName) {
+            // {"kind": what sort of error, "line": where it was raised, "trace": [...]}
             auto map = std::make_shared<MapObject>();
-            map->entries.emplace(MapKey(std::string("kind")), Value{error.thrown ? std::string("user") : classifyError(error.what())});
-            map->entries.emplace(MapKey(std::string("line")), Value{static_cast<double>(error.token.line)});
+            map->entries.emplace(MapKey(std::string("kind")), Value{kind});
+            map->entries.emplace(MapKey(std::string("line")), Value{static_cast<double>(errorLine)});
             auto lines = std::make_shared<ArrayObject>();
-            for (const std::string& line : formatTrace(currentTrace(error.token.line))) lines->elements.push_back(line);
+            for (const std::string& line : formatTrace(trace)) lines->elements.push_back(line);
             map->entries.emplace(MapKey(std::string("trace")), Value{lines});
             info = Value{map};
         }
-        callStack().resize(stackDepth);
 
         // The handler runs in a scope holding just the caught value, with its block one level inside, like the VM's scopes.
         auto catchEnvironment = std::make_shared<Environment>(savedEnvironment);
-        catchEnvironment->define(stmt.name.lexeme, caught);
-        if (info) catchEnvironment->define(stmt.infoName->lexeme, *info);
+        catchEnvironment->define(clause.name.lexeme, bound);
+        if (info) catchEnvironment->define(clause.infoName->lexeme, *info);
+        EnvironmentRestorer restore{environment, savedEnvironment};
         environment = std::move(catchEnvironment);
-        try {
-            execute(*stmt.catchBody);
-        } catch (...) {
-            environment = savedEnvironment; // an error (or return) inside the handler travels outward
-            throw;
-        }
-        environment = savedEnvironment;
+        execute(*clause.body);
+        return;
     }
+
+    // No clause took it: the error carries on exactly as it was, with its trace (the frames go back), and any finally runs.
+    callStack().insert(callStack().end(), pendingFrames.begin(), pendingFrames.end());
+    throw error;
 }
 
 void Interpreter::visitForInStmt(ForInStmt& stmt) {

@@ -204,9 +204,12 @@ void ASTPrinter::visitTryStmt(TryStmt& stmt) {
     std::ostringstream out;
     stmt.tryBody->accept(*this);
     out << "(try " << result;
-    if (stmt.catchBody) {
-        stmt.catchBody->accept(*this);
-        out << " catch " << stmt.name.lexeme << (stmt.infoName ? " " + stmt.infoName->lexeme : "") << " " << result;
+    for (CatchClause& clause : stmt.catches) {
+        clause.body->accept(*this);
+        out << " catch " << clause.name.lexeme;
+        if (clause.type) out << ": " << print(*clause.type);
+        if (clause.infoName) out << " " << clause.infoName->lexeme;
+        out << " " << result;
     }
     if (stmt.finallyBody) {
         stmt.finallyBody->accept(*this);
@@ -214,6 +217,9 @@ void ASTPrinter::visitTryStmt(TryStmt& stmt) {
     }
     out << ")";
     result = out.str();
+}
+void ASTPrinter::visitThrowStmt(ThrowStmt& stmt) {
+    result = "(throw " + print(*stmt.value) + ")";
 }
 
 void ASTPrinter::visitForInStmt(ForInStmt& stmt) {

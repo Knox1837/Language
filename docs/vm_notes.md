@@ -1995,3 +1995,28 @@ Four small built-ins. `type()` already gives a value's type name, so no `typeof`
   `Expected a string argument.` (`"type"`).
 - **Not done.** `typeof` (use `type`), a lazy `range` for for-in loops (it would need an iterator
   protocol), `sleep`, date formatting, and an `ord`/`chr` for single bytes.
+
+## throw and error classes
+
+- **`throw value;`** is `ThrowStmt` in the tree-walker (`makeThrownError`, the same path as `error(value)`) and `OP_THROW`
+  in the VM (`raiseError(pop())`). Both use the line of the `throw` keyword.
+- **The classes are mylang source.** `util/error_classes.h` holds a prelude (`Error` with `init(message = "")`, and nine
+  subclasses) that each engine runs when it starts (about 2 ms), then looks the classes up once by name
+  (`Interpreter::errorClasses`, `VM::errorClasses`). The `Error` class gets `isErrorBase`; `isErrorClass()` walks the
+  superclass chain. Error objects print as `Name: message` in both engines' stringify. A typed catch compares against the
+  remembered classes, not the global variables of the same name, which a program may reassign. An imported file's
+  interpreter (`Interpreter(const Interpreter*)`) / module globals (VM) share the importer's classes.
+- **Tree-walker.** `TryStmt` holds a `std::vector<CatchClause>`. `runTryCatch` only copies the error inside its `catch`
+  block (the MSVC rule: no work and no rethrow there) and does everything after it: cut the call stack (keeping the frames),
+  find the first matching clause, run its body under an `EnvironmentRestorer`. With no match the frames are put back and
+  the copy is thrown again, trace intact.
+- **VM.** A try with one untyped catch compiles as before. With several clauses or a typed one (`scanTryShape` counts the
+  `catch` tokens and looks for a `:` before each `{`), `OP_TRY`'s flag is 1 (the handler pushes the error value and the info
+  map) and `Compiler::catchClauses()` keeps those two as hidden locals. A typed clause pushes copies of both and the class
+  expression, runs `OP_CATCH_MATCH` (pops all three, pushes the value to bind, or nil) and `OP_JUMP_IF_FALSE`; a matched
+  clause's value becomes its catch variable. After the last clause, `OP_RETHROW` (only when it was typed) raises the error
+  again from the hidden locals, with its first trace. `OP_CATCH_MATCH` is emitted with the line of the `catch` keyword so
+  `A catch type must be a class.` has the tree-walker's line.
+- **Kinds.** `A catch type must be` is `"type"` in `error_kind.h`.
+- **Not done.** Several classes in one clause, `line`/`trace` fields on error objects, a general `toString` protocol (error
+  objects are special-cased in both stringify functions), `assert` failures as `Error` objects (still `"user"` strings).

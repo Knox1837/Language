@@ -41,5 +41,10 @@ void LoxInstance::set(const Token& name, const Value& value) {
 }
 
 std::string LoxInstance::toString() const {
+    if (klass->isErrorClass()) {
+        auto message = fields.find("message");
+        std::string text = message == fields.end() ? "" : stringifyValue(message->second);
+        return text.empty() ? klass->name : klass->name + ": " + text;
+    }
     return "<instance of " + klass->name + ">";
 }
