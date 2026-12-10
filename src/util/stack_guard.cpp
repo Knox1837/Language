@@ -20,8 +20,7 @@ std::uintptr_t nativeStackLowLimit() {
 
 std::uintptr_t nativeStackLowLimit() {
     // The stack's top is taken to be where this is first called (the few frames above it are covered by the reserve), and its size is the soft limit.
-    char marker;
-    const std::uintptr_t top = reinterpret_cast<std::uintptr_t>(&marker);
+    const std::uintptr_t top = currentFrameAddress();
     rlimit limit;
     if (getrlimit(RLIMIT_STACK, &limit) != 0 || limit.rlim_cur == RLIM_INFINITY) return 0; // unknown or unlimited: never fire
     const std::uintptr_t size = static_cast<std::uintptr_t>(limit.rlim_cur);

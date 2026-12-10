@@ -3,6 +3,16 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#if defined(_MSC_VER)
+#include <intrin.h>
+#endif
+
+// The address of the current function's frame (not of a local variable: under AddressSanitizer locals can live on a separate heap-allocated "fake stack", which says nothing about how much real stack is left).
+#if defined(_MSC_VER)
+inline std::uintptr_t currentFrameAddress() { return reinterpret_cast<std::uintptr_t>(_AddressOfReturnAddress()); }
+#else
+inline __attribute__((always_inline)) std::uintptr_t currentFrameAddress() { return reinterpret_cast<std::uintptr_t>(__builtin_frame_address(0)); }
+#endif
 
 // Stack left unused when the guard fires: room for the unwinding and for the frames of the call that is being refused.
 constexpr std::uintptr_t kStackReserve = 256 * 1024;
@@ -12,7 +22,6 @@ std::uintptr_t nativeStackLowLimit();
 
 inline bool nativeStackNearlyExhausted() {
     static const std::uintptr_t low = nativeStackLowLimit();
-    char marker;
-    const std::uintptr_t here = reinterpret_cast<std::uintptr_t>(&marker);
+    const std::uintptr_t here = currentFrameAddress();
     return low != 0 && here < low + kStackReserve;
 }
