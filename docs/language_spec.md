@@ -104,6 +104,7 @@ one character:
 | `\r`    | carriage return |
 | `\\`    | a single backslash |
 | `\"`    | a double quote (so it does not end the string) |
+| `\$`    | a dollar sign (`\${` is a literal `${`, see "String interpolation") |
 
 ```
 print "name:\tKnox\nsaid \"hi\"";   // two lines, a tab, and quotes
@@ -125,6 +126,35 @@ print "\\n";                        // \n -- a backslash and an n, not a newline
 - Windows paths: write `\\` or use `/`, which Windows accepts too. On Windows
   `"sub/lib.mylang"` and `"sub\\lib.mylang"` both name the same file, while
   `"sub\lib.mylang"` is an unknown-escape error.
+
+## String interpolation
+
+`${expression}` inside a string literal is replaced by the value of the expression,
+written the way `print` and `str()` show it:
+
+```
+var n = 7;
+print "n = ${n}";                      // n = 7
+print "${n} doubled is ${n * 2}";      // 7 doubled is 14
+print "items: ${[1, 2]} ${nil}";       // items: [1, 2] nil
+print "big: ${n > 5 ? "yes" : "no"}";  // big: yes
+```
+
+- **Any expression** may go between the braces: calls, method calls, `?:`, map and
+  array literals, and strings (which can interpolate in turn, up to 50 levels deep).
+  A `}` inside a nested string or a map literal does not end the interpolation; the
+  matching `}` does. The expression may span lines.
+- **The result is a string.** `"${n}"` is `"7"`, and the pieces join like `+`, so
+  `len("${n}${n}")` is 2. A string with no `${` is exactly the same plain literal as before.
+- **A literal `${`** is written `\${` (`"cost: \${5}"` is `cost: ${5}`). A `$` that is not
+  followed by `{` is just a dollar sign (`"$5"`).
+- **Errors:** an error in the expression is an ordinary runtime error at the line where
+  it sits. `"a ${"` with no closing brace is `Unterminated '${' in string.` and `"${}"`
+  is `Empty '${}' in string.` Both are syntax errors, so the VM refuses to run the program.
+- **Existing programs:** a string that already contained `${` now interpolates; escape it
+  as `\${` to keep the old meaning.
+- Interpolation works by rewriting the string at lex time into `("a " + str(x) + " b")`.
+  It always uses the built-in `str`, even if the program has a variable named `str`.
 
 ## Truthiness
 

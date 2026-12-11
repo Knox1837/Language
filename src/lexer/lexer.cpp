@@ -149,13 +149,31 @@ void Lexer::blockComment() {
     errored = true;
 }
 
-// Scans a string literal (the opening quote is already consumed) and builds its VALUE: the text between the quotes with escape sequences replaced by the characters they stand for. \n newline    \t tab    \r carriage return    \\ backslash    \" double quote
+// Scans a string literal (the opening quote is already consumed) and builds its VALUE: the text between the quotes with escape sequences replaced by the characters they stand for. \n newline    \t tab    \r carriage return    \\ backslash    \" double quote    \$ dollar sign
 // A backslash followed by anything else is an error ("Unknown escape sequence"). The two characters are kept as written so the rest of the file still scans, and errored is set so the VM refuses to run.
 void Lexer::string_() {
+    const int startLine = line;
+    std::vector<StringPart> parts;
     std::string value;
+    bool interpolated = false;
     while (peek() != '"' && !isAtEnd()) {
         char c = advance();
         if (c == '\n') line++; // a string may span lines
+        if (c == '$' && peek() == '{') {
+            advance(); // the {
+            StringPart literal;
+            literal.text = std::move(value);
+            literal.line = line;
+            parts.push_back(std::move(literal));
+            value.clear();
+            StringPart expression;
+            expression.isExpr = true;
+            expression.line = line;
+            if (!scanInterpolation(expression)) return; // (the error is printed; what is left of the string is dropped)
+            parts.push_back(std::move(expression));
+            interpolated = true;
+            continue;
+        }
         if (c != '\\') {
             value += c;
             continue;
@@ -168,6 +186,7 @@ void Lexer::string_() {
             case 'r': value += '\r'; break;
             case '\\': value += '\\'; break;
             case '"': value += '"'; break;
+            case '$': value += '$'; break;
             default:
                 std::cerr << "[line " << line << "] Unknown escape sequence '\\" << escaped << "' in string.\n";
                 errored = true;
@@ -183,7 +202,76 @@ void Lexer::string_() {
         return;
     }
     advance(); // closing quote
-    addToken(TokenType::STRING, value);
+    if (!interpolated) {
+        addToken(TokenType::STRING, value);
+        return;
+    }
+
+    StringPart last;
+    last.text = std::move(value);
+    last.line = line;
+    parts.push_back(std::move(last));
+    tokens.emplace_back(TokenType::LEFT_PAREN, "(", startLine);
+    bool first = true;
+    for (StringPart& part : parts) {
+        if (!part.isExpr && part.text.empty()) continue; // an empty piece adds nothing
+        if (part.isExpr && part.tokens.empty()) continue; // an empty "${}" (already reported) adds nothing either
+        if (!first) tokens.emplace_back(TokenType::PLUS, "+", part.line);
+        first = false;
+        if (!part.isExpr) {
+            tokens.emplace_back(TokenType::STRING, part.text, part.line);
+            continue;
+        }
+        tokens.emplace_back(TokenType::IDENTIFIER, "$str", part.line);
+        tokens.emplace_back(TokenType::LEFT_PAREN, "(", part.line);
+        for (Token& token : part.tokens) tokens.push_back(std::move(token));
+        tokens.emplace_back(TokenType::RIGHT_PAREN, ")", part.line);
+    }
+    if (first) tokens.emplace_back(TokenType::STRING, "", startLine); // (only when every `${}` was empty, which was reported)
+    tokens.emplace_back(TokenType::RIGHT_PAREN, ")", line);
+}
+
+// Scans the expression of a "${...}" (the "${" is already consumed) with the ordinary scanner, up to the "}" that closes it: braces inside (a map literal, a function body) are counted, and a string inside is scanned as a string, so a "}" in it does not count. The tokens go to `part`.
+bool Lexer::scanInterpolation(StringPart& part) {
+    const int openLine = line;
+    if (interpolationDepth >= 50) {
+        std::cerr << "[line " << line << "] String interpolation is nested too deeply.\n";
+        errored = true;
+        current = static_cast<int>(source.size()); // give up on the rest of the file: nothing sensible is left to scan
+        return false;
+    }
+    interpolationDepth++;
+    const size_t before = tokens.size();
+    int braces = 0;
+    bool closed = false;
+    while (!isAtEnd()) {
+        start = current;
+        const char c = source[current];
+        scanToken();
+        if (c == '{') {
+            braces++;
+        } else if (c == '}') {
+            if (braces == 0) {
+                tokens.pop_back(); // the closing brace is not part of the expression
+                closed = true;
+                break;
+            }
+            braces--;
+        }
+    }
+    interpolationDepth--;
+    part.tokens.assign(tokens.begin() + static_cast<std::ptrdiff_t>(before), tokens.end());
+    tokens.erase(tokens.begin() + static_cast<std::ptrdiff_t>(before), tokens.end());
+    if (!closed) {
+        std::cerr << "[line " << openLine << "] Unterminated '${' in string.\n";
+        errored = true;
+        return false;
+    }
+    if (part.tokens.empty()) {
+        std::cerr << "[line " << openLine << "] Empty '${}' in string.\n";
+        errored = true;
+    }
+    return true;
 }
 
 void Lexer::number() {

@@ -62,12 +62,14 @@ void registerStringLib(std::shared_ptr<Environment> globals) {
         }
     )});
 
-    globals->define("str", Value{std::make_shared<NativeFunction>(
+    auto strFunction = Value{std::make_shared<NativeFunction>(
         "str", 1,
         [](Interpreter&, std::vector<Value>& args) -> Value {
             return stringifyValue(args[0]); // reuses the interpreter's own print-formatting logic
         }
-    )});
+    )};
+    globals->define("str", strFunction);
+    globals->define("$str", strFunction); // what "${...}" in a string calls (see Lexer::string_): a name no program can type, so it cannot be shadowed
 
     // charAt(s, i) — single character as a 1-length string
     globals->define("charAt", Value{std::make_shared<NativeFunction>(

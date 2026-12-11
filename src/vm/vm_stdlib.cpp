@@ -243,6 +243,7 @@ static void registerString(Globals& globals) {
         result = stringifyVMValue(args[0]);
         return true;
     });
+    globals["$str"] = globals["str"]; // what "${...}" in a string calls (see Lexer::string_): a name no program can type, so it cannot be shadowed
 
     define(globals, "upper", 1, [](std::vector<VMValue>& args, VMValue& result, std::string& error) {
         if (!needString(args[0], error)) return false;

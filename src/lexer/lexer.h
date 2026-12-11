@@ -34,6 +34,15 @@ private:
     void addToken(TokenType type, const std::string& literalText);
 
     void string_();
+    // One piece of a string being scanned: literal text, or (for `${...}`) the tokens of the expression.
+    struct StringPart {
+        bool isExpr = false;
+        std::string text;
+        std::vector<Token> tokens;
+        int line = 0;
+    };
+    int interpolationDepth = 0; // how many `${` are open right now (strings inside an interpolated expression can interpolate too)
+    bool scanInterpolation(StringPart& part); // after "${": scans tokens up to the matching "}" into `part`; false (error already printed) if there is none
     void blockComment();
     void number();
     void identifier();

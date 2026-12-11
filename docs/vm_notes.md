@@ -2020,3 +2020,22 @@ Four small built-ins. `type()` already gives a value's type name, so no `typeof`
 - **Kinds.** `A catch type must be` is `"type"` in `error_kind.h`.
 - **Not done.** Several classes in one clause, `line`/`trace` fields on error objects, a general `toString` protocol (error
   objects are special-cased in both stringify functions), `assert` failures as `Error` objects (still `"user"` strings).
+
+
+## String interpolation
+
+- **It is done entirely in the lexer** (`Lexer::string_`, `Lexer::scanInterpolation`), so the parser, the compiler, the tree-walker
+  and the VM did not change: `"a ${x} b"` becomes the tokens of `("a " + $str(x) + " b")`. A string without `${` is still one
+  `STRING` token. The tokens of the expression keep their own lines, so errors in it point at the right line in both engines.
+- **`$str`** is a second global name for the built-in `str` (defined next to it in `string_lib.cpp` and `vm_stdlib.cpp`). The
+  lexer never produces `$` in an identifier from user text, so a program cannot shadow or reassign it: `var str = 5;` does not
+  break interpolation. Every module gets its own copy with the rest of the stdlib.
+- **Finding the end.** `scanInterpolation` runs the ordinary `scanToken()` until a `}` at brace depth 0. A string inside is scanned
+  by `string_` itself (recursively), so a `}` in it is invisible here; braces of map literals and function bodies are counted.
+  The closing brace token is dropped. Nesting is limited to 50 (`interpolationDepth`) so hostile input cannot exhaust the C++ stack.
+- **Edge cases.** Empty literal pieces are left out; a `"${}"` is reported and dropped; if every piece is dropped the result is
+  `("")`. `\$` is a new escape for a literal `$`, which makes `\${` a literal `${`.
+- **Known rough edges.** An unterminated `${` makes the lexer read on through the rest of the file (any later `"` opens a nested
+  string), so the follow-on errors can be noisy; the test pins only the clean case. Syntax errors that fall inside the expression
+  mention the generated tokens (`'('`) rather than the original text.
+- **Not done.** Format specifiers (`${x:.2f}`), and a non-allocating concatenation for long interpolations.
