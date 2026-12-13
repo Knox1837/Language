@@ -2039,3 +2039,27 @@ Four small built-ins. `type()` already gives a value's type name, so no `typeof`
   string), so the follow-on errors can be noisy; the test pins only the clean case. Syntax errors that fall inside the expression
   mention the generated tokens (`'('`) rather than the original text.
 - **Not done.** Format specifiers (`${x:.2f}`), and a non-allocating concatenation for long interpolations.
+
+
+## Negative indices, slices and `**`
+
+- **Shared position rules.** `util/indexing.h` holds `resolveIndex` (a position for `a[i]` and `s[i]`: truncate toward zero, a
+  negative one counts from the end, NaN/infinity/out of range are false) and `resolveSliceBound` (the same, then clamped into
+  `0..size`, false only for NaN). Both engines call them; they replace the tree-walker's `toStringIndex` and the VM's
+  `toArrayIndex`, and the tree-walker's old `static_cast<int>(double)` for arrays, which was undefined for NaN and huge values.
+  Existing behavior is kept (`-0.5` is position 0); the only change is that `-size .. -1` are now valid.
+- **`Slice`** is a new expression node (`object`, `bracket`, optional `start`/`end`), parsed in `Parser::call()` where `[` is
+  handled: no expression when the bracket starts with `:`, and a `:` after the first expression makes it a slice. A ternary
+  inside the brackets is consumed whole by `expression()`, so a `:` seen afterwards is the slice's. It is not an assignment
+  target; the existing "Invalid assignment target." / "Invalid compound assignment target." errors fire.
+- **`OP_SLICE flags`** (one operand byte: bit 0 start pushed, bit 1 end pushed; an omitted bound pushes nothing) pops the bounds
+  and the object and pushes a new `VMArray`/string. The tree-walker evaluates object, start, end, then checks the object's
+  type, then the start, then the end, and the VM checks in the same order after the same evaluation order. The error line is
+  the line of `]` in the VM (like `OP_GET_INDEX`) and of `[` in the tree-walker, the same small difference the index errors
+  already have for expressions that span lines.
+- **`**`** is two tokens (`STAR_STAR`, `STAR_STAR_EQUAL`), `Parser::power()` between `unary()` and `call()`, and in the VM
+  `Precedence::POWER` between `UNARY` and `CALL` with `Compiler::power` compiling the exponent at `UNARY` level (a unary minus
+  allowed there, and right-associativity because `**` outranks `UNARY`). `OP_POWER` and `applyArithmeticOp` both call `std::pow`,
+  so `a ** b` and `pow(a, b)` agree, including `0 ** -1` (infinity: unlike `/`, there is no zero check, as for `pow`).
+- **`//` is not an operator** because it starts a line comment in this language; floor division is `floor(a / b)`.
+- **Not done.** Slice steps (`a[::2]`), assigning to a slice, bitwise operators, slices of maps.

@@ -166,16 +166,29 @@ where `0` is falsey.)
 
 | Category   | Operators | Notes |
 |------------|-----------|-------|
-| Arithmetic | `+ - * / %` | `/` always produces a float result; division/modulo by zero is a runtime error; `%` uses `fmod` semantics (result takes the sign of the dividend: `-7 % 3` is `-1`, not `2`) |
+| Arithmetic | `+ - * / % **` | `**` is exponentiation, see "Power" below; `/` always produces a float result; division/modulo by zero is a runtime error; `%` uses `fmod` semantics (result takes the sign of the dividend: `-7 % 3` is `-1`, not `2`) |
 | `+` overload | `number + number`, `string + string` | mixing types throws a runtime error |
 | Comparison | `> >= < <=` | two numbers or two strings (strings compare bytewise, the same order `sort()` and map keys use: `"Z" < "a"`, `"app" < "apple"`); any other mix is a runtime error: `Operands must be two numbers or two strings.` |
 | Equality   | `== !=` | works across any two values; different types are never equal |
 | Logical    | `and or !` | `and`/`or` short-circuit and return one of their operand values (not necessarily a bool) |
 | Assignment | `=` | itself an expression: `a = b = 5` works |
-| Compound assignment | `+= -= *= /= %=` | works on variables, fields (`obj.f += 1`), and indices (`arr[i] += 1`, `map["k"] += 1`); the target is evaluated exactly once even if it has side effects (see design note below) |
+| Compound assignment | `+= -= *= /= %= **=` | works on variables, fields (`obj.f += 1`), and indices (`arr[i] += 1`, `map["k"] += 1`); the target is evaluated exactly once even if it has side effects (see design note below) |
 | Increment / decrement | `x++;` `x--;` | a **statement**, not an expression: sugar for `x += 1;` / `x -= 1;` on a variable, field or index (see below) |
 | Conditional | `cond ? a : b` | an expression; only the chosen branch is evaluated (see below) |
-| Indexing   | `arr[i]`, `arr[i] = x`, `s[i]` | both array forms are expressions; index-assignment returns the assigned value; also used for map access: `map["key"]`. `s[i]` reads one byte of a string as a 1-character string (same as `charAt(s, i)`); strings are immutable, so `s[i] = x` is a runtime error |
+| Indexing   | `arr[i]`, `arr[i] = x`, `s[i]` | both array forms are expressions; index-assignment returns the assigned value; also used for map access: `map["key"]`. `s[i]` reads one byte of a string as a 1-character string (same as `charAt(s, i)`); strings are immutable, so `s[i] = x` is a runtime error. A negative index counts from the end: `arr[-1]` is the last element (see "Arrays") |
+| Slicing    | `arr[a:b]`, `s[a:b]` | a new array or string from position `a` up to (not including) `b`; either bound may be left out; negative bounds count from the end; never an error for being out of range (see "Arrays") |
+
+**Power.** `a ** b` is `a` to the power `b`, exactly what `pow(a, b)` computes
+(`2 ** 10` is 1024, `2 ** -1` is 0.5, `4 ** 0.5` is 2). Both operands must be
+numbers. It binds tighter than `*` `/` `%` and tighter than a unary minus on its
+**left**, so `-2 ** 2` is `-(2 ** 2)`, which is -4 (write `(-2) ** 2` for 4), and
+`2 * 3 ** 2` is 18. The exponent may itself have a unary minus (`2 ** -2`), and the
+operator is **right-associative**: `2 ** 3 ** 2` is `2 ** (3 ** 2)`, which is 512.
+Calls, indexing and `.` bind tighter still (`square(3) ** 2`, `xs[0] ** 2`), while
+`!` is looser, so `!x ** 2` is `!(x ** 2)`. `x **= n` works like the other
+compound assignments, on variables, fields and indices.
+
+There is no `//` operator: `//` starts a comment. Floor division is `floor(a / b)`.
 
 **Design note — how compound assignment avoids double evaluation:** `obj.field += 1` and `arr[i] += 1` don't desugar into two separate Get/Set (or Index/IndexSet) nodes — doing so would evaluate `obj`/`arr` (and `i`) *twice*, which would be wrong if that expression has side effects (e.g. `getObject().field += 1` calling `getObject()` twice). Instead, dedicated `CompoundSet`/`CompoundIndexSet` AST nodes evaluate the target exactly once and reuse that single result for both the read and the write. Plain variables (`x += 1`) still desugar directly to `x = x + 1`, since re-reading a variable by name has no side effects to duplicate.
 
@@ -240,7 +253,7 @@ printStmt   -> "print" expression ";"
 
 expression  -> assignment
 assignment  -> ( call "." IDENTIFIER | call "[" expression "]" | IDENTIFIER ) "=" assignment
-             | ( call "." IDENTIFIER | call "[" expression "]" | IDENTIFIER ) ( "+=" | "-=" | "*=" | "/=" | "%=" ) assignment
+             | ( call "." IDENTIFIER | call "[" expression "]" | IDENTIFIER ) ( "+=" | "-=" | "*=" | "/=" | "%=" | "**=" ) assignment
              | conditional
 conditional -> logicOr ( "?" expression ":" conditional )?
 logicOr     -> logicAnd ( "or" logicAnd )*
@@ -249,8 +262,9 @@ equality    -> comparison ( ( "!=" | "==" ) comparison )*
 comparison  -> term ( ( ">" | ">=" | "<" | "<=" ) term )*
 term        -> factor ( ( "-" | "+" ) factor )*
 factor      -> unary ( ( "/" | "*" | "%" ) unary )*
-unary       -> ( "!" | "-" ) unary | call
-call        -> primary ( "(" arguments? ")" | "." IDENTIFIER | "[" expression "]" )*
+unary       -> ( "!" | "-" ) unary | power
+power       -> call ( "**" unary )?
+call        -> primary ( "(" arguments? ")" | "." IDENTIFIER | "[" expression "]" | "[" expression? ":" expression? "]" )*
 arguments   -> expression ( "," expression )*
 primary     -> NUMBER | STRING | "true" | "false" | "nil" | "this"
              | "(" expression ")" | IDENTIFIER | "super" "." IDENTIFIER | funExpr
@@ -819,6 +833,25 @@ print grid[0][1];    // 2
   expressions; index-assignment returns the assigned value.
 - Index must be a number; out-of-range or non-array indexing are
   runtime errors.
+- **Negative indices count from the end:** `arr[-1]` is the last element and
+  `arr[-len]` the first. The index is truncated toward zero first (`arr[-1.9]` is
+  `arr[-1]`). It works the same for reading, `arr[-1] = x`, `arr[-2] += 1` and
+  `arr[-1]++`, and for strings (`"hello"[-1]` is `"o"`). Past either end
+  (`arr[-len - 1]`, `arr[len]`) is still `Array index out of range.`
+- **Slices:** `arr[start:end]` is a **new** array with the elements from `start` up
+  to, not including, `end`. Either bound may be left out: `arr[:2]` (from the
+  start), `arr[2:]` (to the end), `arr[:]` (a shallow copy). Bounds are truncated
+  toward zero and a negative one counts from the end (`arr[-2:]` is the last two,
+  `arr[:-1]` is all but the last). Unlike an index, a bound is **clamped**, never an
+  error: `arr[2:100]` is just the tail and an inverted range (`arr[3:1]`) is `[]`.
+  Slicing a string gives a new string of those bytes. The elements of a sliced array
+  are shared with the original, not copied (`arr[:]` of nested arrays shares the inner
+  arrays), and a slice cannot be assigned to (`arr[1:2] = x` is a syntax error).
+  `a[c ? 1 : 2]` still means an index with a conditional: the `:` of a slice is
+  only recognised outside one. Errors: slicing anything but an array or string is
+  `Only arrays and strings can be sliced.`; a bound that is not a number (or is NaN)
+  is `Slice bounds must be numbers.` The functions `slice(arr, a, b)` and
+  `substring(s, a, b)` are unchanged and remain strict about their ranges.
 - **Reference semantics**: an array is a `shared_ptr` under the hood,
   same as class instances. Assigning an array to another variable, or
   passing it to a function, shares the same underlying data:
@@ -1415,4 +1448,6 @@ a parse error, or "Undefined variable" for the names that are not keywords.
 - **Map keys that are `nil`, arrays, maps, functions or instances.** Only strings,
   numbers and booleans can be keys.
 - **Operators and syntax:** no prefix `++x` and no `x++` inside an expression
-  (only as a statement).
+  (only as a statement); no bitwise operators; no floor-division operator (`//`
+  starts a comment: use `floor(a / b)`); no slice steps (`a[::2]`) and no
+  assigning to a slice.
