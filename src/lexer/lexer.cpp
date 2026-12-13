@@ -89,7 +89,13 @@ void Lexer::scanToken() {
         case '+': addToken(match('+') ? TokenType::PLUS_PLUS : match('=') ? TokenType::PLUS_EQUAL : TokenType::PLUS); break;
         case '?': addToken(TokenType::QUESTION); break;
         case ';': addToken(TokenType::SEMICOLON); break;
-        case '*': addToken(match('=') ? TokenType::STAR_EQUAL : TokenType::STAR); break;
+        case '*':
+            if (match('*')) {
+                addToken(match('=') ? TokenType::STAR_STAR_EQUAL : TokenType::STAR_STAR); // ** and **=
+            } else {
+                addToken(match('=') ? TokenType::STAR_EQUAL : TokenType::STAR);
+            }
+            break;
         case '%': addToken(match('=') ? TokenType::PERCENT_EQUAL : TokenType::PERCENT); break;
 
         case '!': addToken(match('=') ? TokenType::BANG_EQUAL : TokenType::BANG); break;
@@ -151,6 +157,10 @@ void Lexer::blockComment() {
 
 // Scans a string literal (the opening quote is already consumed) and builds its VALUE: the text between the quotes with escape sequences replaced by the characters they stand for. \n newline    \t tab    \r carriage return    \\ backslash    \" double quote    \$ dollar sign
 // A backslash followed by anything else is an error ("Unknown escape sequence"). The two characters are kept as written so the rest of the file still scans, and errored is set so the VM refuses to run.
+//
+// String interpolation: "n = ${n + 1}!" holds an expression between "${" and the matching "}". The lexer turns such a string into the tokens of an ordinary expression, so the parser, the compiler and both engines need to know nothing about it:
+//     ("n = " + $str(n + 1) + "!")
+// `$str` is a hidden alias of str() that a program can neither type nor shadow. A string without "${" is still one STRING token. Write \${ for a literal "${".
 void Lexer::string_() {
     const int startLine = line;
     std::vector<StringPart> parts;

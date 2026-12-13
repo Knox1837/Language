@@ -106,6 +106,14 @@ void ASTPrinter::visitIndexExpr(Index& expr) {
     result = parenthesize("index", *expr.object, *expr.indexExpr);
 }
 
+void ASTPrinter::visitSliceExpr(Slice& expr) {
+    std::string text = "(slice " + print(*expr.object) + " ";
+    text += expr.start ? print(*expr.start) : "_";
+    text += " ";
+    text += expr.end ? print(*expr.end) : "_";
+    result = text + ")";
+}
+
 void ASTPrinter::visitIndexSetExpr(IndexSet& expr) {
     result = parenthesize("index-set", *expr.object, *expr.indexExpr, *expr.value);
 }

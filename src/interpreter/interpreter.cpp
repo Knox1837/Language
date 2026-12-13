@@ -15,6 +15,7 @@
 #include "../util/trace.h"
 #include "../util/error_kind.h"
 #include "../util/error_classes.h"
+#include "../util/indexing.h"
 #include "../lexer/lexer.h"
 #include "../parser/parser.h"
 #include "../stdlib/stdlib.h"
@@ -154,7 +155,7 @@ void Interpreter::visitUnaryExpr(Unary& expr) {
     }
 }
 
-// Shared arithmetic logic for +, -, *, /, % - used by both plain binary expressions (a + b) and compound assignment (a += b), so the two stay perfectly consistent and this logic isn't duplicated.
+// Shared arithmetic logic for +, -, *, **, /, % - used by both plain binary expressions (a + b) and compound assignment (a += b), so the two stay perfectly consistent and this logic isn't duplicated.
 Value Interpreter::applyArithmeticOp(TokenType op, const Token& opToken, const Value& left, const Value& right) {
     switch (op) {
         case TokenType::MINUS:
@@ -169,6 +170,9 @@ Value Interpreter::applyArithmeticOp(TokenType op, const Token& opToken, const V
         case TokenType::STAR:
             checkNumberOperands(opToken, left, right);
             return std::get<double>(left) * std::get<double>(right);
+        case TokenType::STAR_STAR:
+            checkNumberOperands(opToken, left, right);
+            return std::pow(std::get<double>(left), std::get<double>(right)); // exactly pow()
         case TokenType::PERCENT:
             checkNumberOperands(opToken, left, right);
             if (std::get<double>(right) == 0.0) {
@@ -198,6 +202,7 @@ void Interpreter::visitBinaryExpr(Binary& expr) {
         case TokenType::MINUS:
         case TokenType::SLASH:
         case TokenType::STAR:
+        case TokenType::STAR_STAR:
         case TokenType::PERCENT:
         case TokenType::PLUS:
             result = applyArithmeticOp(expr.op.type, expr.op, left, right);
@@ -753,14 +758,41 @@ void Interpreter::visitMapLiteralExpr(MapLiteral& expr) {
     result = map;
 }
 
-namespace {
-// Converts a script number into a position in a string of `size` bytes, truncating toward zero (so -0.5 is position 0). False if it is not a valid position. Checked as a double BEFORE any integer cast, so NaN, infinity and huge values are simply out of range.
-bool toStringIndex(double d, size_t size, size_t& out) {
-    if (std::isnan(d) || d <= -1.0 || d >= static_cast<double>(size)) return false;
-    out = static_cast<size_t>(std::trunc(d));
-    return true;
+// Slicing: a[start:end] on an array or a string. Either bound may be omitted; a negative bound counts from the end; bounds are clamped, so a slice never fails for being out of range. The result is a new array (the elements themselves are shared, not copied) or a new string.
+void Interpreter::visitSliceExpr(Slice& expr) {
+    Value objectValue = evaluate(*expr.object);
+    std::optional<Value> startValue, endValue;
+    if (expr.start) startValue = evaluate(*expr.start);
+    if (expr.end) endValue = evaluate(*expr.end);
+
+    const bool isArray = std::holds_alternative<std::shared_ptr<ArrayObject>>(objectValue);
+    const bool isString = std::holds_alternative<std::string>(objectValue);
+    if (!isArray && !isString) throw RuntimeError(expr.bracket, "Only arrays and strings can be sliced.");
+    const size_t size = isArray ? std::get<std::shared_ptr<ArrayObject>>(objectValue)->elements.size()
+                                : std::get<std::string>(objectValue).size();
+
+    size_t from = 0, to = size;
+    if (startValue) {
+        if (!std::holds_alternative<double>(*startValue) || !resolveSliceBound(std::get<double>(*startValue), size, from)) {
+            throw RuntimeError(expr.bracket, "Slice bounds must be numbers.");
+        }
+    }
+    if (endValue) {
+        if (!std::holds_alternative<double>(*endValue) || !resolveSliceBound(std::get<double>(*endValue), size, to)) {
+            throw RuntimeError(expr.bracket, "Slice bounds must be numbers.");
+        }
+    }
+    if (to < from) to = from; // an empty slice
+
+    if (isArray) {
+        auto source = std::get<std::shared_ptr<ArrayObject>>(objectValue);
+        auto sliced = std::make_shared<ArrayObject>();
+        sliced->elements.assign(source->elements.begin() + static_cast<std::ptrdiff_t>(from), source->elements.begin() + static_cast<std::ptrdiff_t>(to));
+        result = sliced;
+    } else {
+        result = std::get<std::string>(objectValue).substr(from, to - from);
+    }
 }
-} // namespace
 
 void Interpreter::visitIndexExpr(Index& expr) {
     Value objectValue = evaluate(*expr.object);
@@ -771,8 +803,8 @@ void Interpreter::visitIndexExpr(Index& expr) {
             throw RuntimeError(expr.bracket, "Array index must be a number.");
         }
         auto array = std::get<std::shared_ptr<ArrayObject>>(objectValue);
-        int index = static_cast<int>(std::get<double>(indexValue));
-        if (index < 0 || index >= static_cast<int>(array->elements.size())) {
+        size_t index = 0;
+        if (!resolveIndex(std::get<double>(indexValue), array->elements.size(), index)) {
             throw RuntimeError(expr.bracket, "Array index out of range.");
         }
         result = array->elements[index];
@@ -797,7 +829,7 @@ void Interpreter::visitIndexExpr(Index& expr) {
         }
         const std::string& text = std::get<std::string>(objectValue);
         size_t i = 0;
-        if (!toStringIndex(std::get<double>(indexValue), text.size(), i)) {
+        if (!resolveIndex(std::get<double>(indexValue), text.size(), i)) {
             throw RuntimeError(expr.bracket, "String index out of range.");
         }
         result = std::string(1, text[i]); // one byte, like charAt
@@ -817,8 +849,8 @@ void Interpreter::visitIndexSetExpr(IndexSet& expr) {
             throw RuntimeError(expr.bracket, "Array index must be a number.");
         }
         auto array = std::get<std::shared_ptr<ArrayObject>>(objectValue);
-        int index = static_cast<int>(std::get<double>(indexValue));
-        if (index < 0 || index >= static_cast<int>(array->elements.size())) {
+        size_t index = 0;
+        if (!resolveIndex(std::get<double>(indexValue), array->elements.size(), index)) {
             throw RuntimeError(expr.bracket, "Array index out of range.");
         }
         array->elements[index] = newValue;
@@ -853,8 +885,8 @@ void Interpreter::visitCompoundIndexSetExpr(CompoundIndexSet& expr) {
             throw RuntimeError(expr.bracket, "Array index must be a number.");
         }
         auto array = std::get<std::shared_ptr<ArrayObject>>(objectValue);
-        int index = static_cast<int>(std::get<double>(indexValue));
-        if (index < 0 || index >= static_cast<int>(array->elements.size())) {
+        size_t index = 0;
+        if (!resolveIndex(std::get<double>(indexValue), array->elements.size(), index)) {
             throw RuntimeError(expr.bracket, "Array index out of range.");
         }
         Value rhs = evaluate(*expr.value);
@@ -888,7 +920,7 @@ void Interpreter::visitCompoundIndexSetExpr(CompoundIndexSet& expr) {
         }
         const std::string& text = std::get<std::string>(objectValue);
         size_t i = 0;
-        if (!toStringIndex(std::get<double>(indexValue), text.size(), i)) {
+        if (!resolveIndex(std::get<double>(indexValue), text.size(), i)) {
             throw RuntimeError(expr.bracket, "String index out of range.");
         }
         Value rhs = evaluate(*expr.value);

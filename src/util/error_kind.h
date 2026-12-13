@@ -17,7 +17,7 @@ inline std::string classifyError(const std::string& message) {
     static const Rule rules[] = {
         // a value of the wrong type
         {"Operands must be", "type"}, {"Operand must be", "type"}, {"Expected a", "type"}, {"Can only call", "type"},
-        {"Can only iterate", "type"}, {"Can only sort", "type"}, {"Can only spread", "type"}, {"Only ", "type"}, {"Array index must be", "type"},
+        {"Can only iterate", "type"}, {"Can only sort", "type"}, {"Can only spread", "type"}, {"Only ", "type"}, {"Array index must be", "type"}, {"Slice bounds must be", "type"},
         {"String index must be", "type"}, {"Index must be", "type"}, {"Comparator must return", "type"},
         {"Map keys must be", "type"}, {"First argument must be", "type"}, {"start/end must be", "type"},
         {"Superclass must be", "type"}, {"A catch type must be", "type"}, {"Strings are immutable", "type"},

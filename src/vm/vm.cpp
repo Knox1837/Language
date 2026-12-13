@@ -4,6 +4,7 @@
 #include "gc.h"
 #include "../util/error_kind.h"
 #include "../util/error_classes.h"
+#include "../util/indexing.h"
 #include "vm_array.h"
 #include "vm_array_lib.h"
 #include "vm_class.h"
@@ -165,14 +166,6 @@ bool VM::requireOrdered(const VMValue& a, const VMValue& b) {
     if (isVMNumber(a) && isVMNumber(b)) return true;
     runtimeError("Operands must be two numbers or two strings.");
     return false;
-}
-
-// Converts a script number into a position in an array of `size` elements
-// Returns false if the result isn't a valid position. Note -0.5 truncates to 0, so it IS valid
-static bool toArrayIndex(double d, size_t size, size_t& out) {
-    if (std::isnan(d) || d <= -1.0 || d >= static_cast<double>(size)) return false;
-    out = static_cast<size_t>(std::trunc(d));
-    return true;
 }
 
 bool VM::areVMEqual(const VMValue& a, const VMValue& b) {
@@ -503,6 +496,45 @@ InterpretResult VM::runLoop(size_t baseFrames) {
                 push(std::fmod(asVMNumber(a), asVMNumber(b)));
                 break;
             }
+            case OpCode::OP_POWER: {
+                VMValue b = pop();
+                VMValue a = pop();
+                if (!requireNumbers(a, b)) return InterpretResult::RUNTIME_ERROR;
+                push(std::pow(asVMNumber(a), asVMNumber(b))); // exactly pow(), as in the tree-walker
+                break;
+            }
+            case OpCode::OP_SLICE: {
+                const uint8_t flags = readByte();
+                VMValue endValue, startValue;
+                if (flags & 2) endValue = pop();
+                if (flags & 1) startValue = pop();
+                VMValue object = pop();
+                const bool isArray = isVMArray(object);
+                if (!isArray && !isVMString(object)) {
+                    runtimeError("Only arrays and strings can be sliced.");
+                    return InterpretResult::RUNTIME_ERROR;
+                }
+                const size_t size = isArray ? asVMArray(object)->elements.size() : asVMString(object).size();
+                size_t from = 0, to = size;
+                if ((flags & 1) && (!isVMNumber(startValue) || !resolveSliceBound(asVMNumber(startValue), size, from))) {
+                    runtimeError("Slice bounds must be numbers.");
+                    return InterpretResult::RUNTIME_ERROR;
+                }
+                if ((flags & 2) && (!isVMNumber(endValue) || !resolveSliceBound(asVMNumber(endValue), size, to))) {
+                    runtimeError("Slice bounds must be numbers.");
+                    return InterpretResult::RUNTIME_ERROR;
+                }
+                if (to < from) to = from; // an empty slice
+                if (isArray) {
+                    auto source = asVMArray(object);
+                    auto sliced = std::make_shared<VMArray>();
+                    sliced->elements.assign(source->elements.begin() + static_cast<std::ptrdiff_t>(from), source->elements.begin() + static_cast<std::ptrdiff_t>(to));
+                    push(VMValue{sliced});
+                } else {
+                    push(VMValue{asVMString(object).substr(from, to - from)});
+                }
+                break;
+            }
             case OpCode::OP_NEGATE: {
                 VMValue a = pop();
                 if (!isVMNumber(a)) {
@@ -727,7 +759,7 @@ InterpretResult VM::runLoop(size_t baseFrames) {
                     }
                     auto array = asVMArray(object);
                     size_t i = 0;
-                    if (!toArrayIndex(asVMNumber(index), array->elements.size(), i)) {
+                    if (!resolveIndex(asVMNumber(index), array->elements.size(), i)) {
                         runtimeError("Array index out of range.");
                         return InterpretResult::RUNTIME_ERROR;
                     }
@@ -756,7 +788,7 @@ InterpretResult VM::runLoop(size_t baseFrames) {
                     }
                     const std::string& text = asVMString(object);
                     size_t i = 0;
-                    if (!toArrayIndex(asVMNumber(index), text.size(), i)) {
+                    if (!resolveIndex(asVMNumber(index), text.size(), i)) {
                         runtimeError("String index out of range.");
                         return InterpretResult::RUNTIME_ERROR;
                     }
@@ -777,7 +809,7 @@ InterpretResult VM::runLoop(size_t baseFrames) {
                     }
                     auto array = asVMArray(object);
                     size_t i = 0;
-                    if (!toArrayIndex(asVMNumber(index), array->elements.size(), i)) {
+                    if (!resolveIndex(asVMNumber(index), array->elements.size(), i)) {
                         runtimeError("Array index out of range.");
                         return InterpretResult::RUNTIME_ERROR;
                     }

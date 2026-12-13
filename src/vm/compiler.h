@@ -86,6 +86,7 @@ private:
         TERM,       // + -
         FACTOR,     // * /
         UNARY,      // -x !x
+        POWER,      // **  (right-associative, binds tighter than a unary minus on its left: -2 ** 2 is -(2 ** 2))
         CALL,       // . ()
         PRIMARY
     };
@@ -164,6 +165,7 @@ private:
     void grouping(bool canAssign);
     void unary(bool canAssign);
     void binary(bool canAssign);
+    void power(bool canAssign);        // the infix "**"
     void variable(bool canAssign);
     void namedVariable(const Token& name, bool canAssign); // variable() for an explicit token, so `this` and `super` can reuse the local/upvalue/global resolution
     void thisExpr(bool canAssign);   // the prefix `this`

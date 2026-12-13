@@ -21,6 +21,7 @@ struct This;
 struct Super;
 struct ArrayLiteral;
 struct Index;
+struct Slice;
 struct IndexSet;
 struct MapLiteral;
 struct CompoundSet;
@@ -48,6 +49,7 @@ struct ExprVisitor {
     virtual void visitFunctionExpr(FunctionExpr& expr) = 0;
     virtual void visitArrayLiteralExpr(ArrayLiteral& expr) = 0;
     virtual void visitIndexExpr(Index& expr) = 0;
+    virtual void visitSliceExpr(Slice& expr) = 0;
     virtual void visitIndexSetExpr(IndexSet& expr) = 0;
     virtual void visitMapLiteralExpr(MapLiteral& expr) = 0;
     virtual void visitCompoundSetExpr(CompoundSet& expr) = 0;
@@ -195,6 +197,17 @@ struct Index : Expr {
     Index(ExprPtr object, Token bracket, ExprPtr indexExpr)
         : object(std::move(object)), bracket(std::move(bracket)), indexExpr(std::move(indexExpr)) {}
     void accept(ExprVisitor& visitor) override { visitor.visitIndexExpr(*this); }
+};
+
+// object[start:end]: a new array or string holding the elements from `start` up to (not including) `end`. Either bound may be left out (`start` / `end` is then null): a[:2], a[1:], a[:]. `bracket` is the '[' token, for error line-numbers.
+struct Slice : Expr {
+    ExprPtr object;
+    Token bracket;
+    ExprPtr start; // null when omitted
+    ExprPtr end;   // null when omitted
+    Slice(ExprPtr object, Token bracket, ExprPtr start, ExprPtr end)
+        : object(std::move(object)), bracket(std::move(bracket)), start(std::move(start)), end(std::move(end)) {}
+    void accept(ExprVisitor& visitor) override { visitor.visitSliceExpr(*this); }
 };
 
 // object[index] = value - writes an element into an array

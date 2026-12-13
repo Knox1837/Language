@@ -756,7 +756,7 @@ void Compiler::expressionStatement() {
 
 // expressions (Pratt parsing)
 
-// Maps a compound-assignment token (+= -= *= /= %=) to the arithmetic opcode it applies.
+// Maps a compound-assignment token (+= -= *= /= %= **=) to the arithmetic opcode it applies.
 // Returns false if `type` isn't one, leaving `op` untouched.
 static bool compoundAssignOp(TokenType type, OpCode& op) {
     switch (type) {
@@ -765,6 +765,7 @@ static bool compoundAssignOp(TokenType type, OpCode& op) {
         case TokenType::STAR_EQUAL:    op = OpCode::OP_MULTIPLY; return true;
         case TokenType::SLASH_EQUAL:   op = OpCode::OP_DIVIDE;   return true;
         case TokenType::PERCENT_EQUAL: op = OpCode::OP_MODULO;   return true;
+        case TokenType::STAR_STAR_EQUAL: op = OpCode::OP_POWER;  return true;
         default: return false;
     }
 }
@@ -896,6 +897,12 @@ void Compiler::unary(bool) {
     } else if (opType == TokenType::BANG) {
         emitByte(OpCode::OP_NOT);
     }
+}
+
+// base ** exponent. The exponent is compiled at UNARY level: that lets it start with a unary minus (2 ** -1) and, since "**" itself outranks UNARY, makes the operator right-associative (2 ** 3 ** 2 is 2 ** 9).
+void Compiler::power(bool) {
+    parsePrecedence(Precedence::UNARY);
+    emitByte(OpCode::OP_POWER);
 }
 
 void Compiler::binary(bool) {
@@ -1105,7 +1112,23 @@ void Compiler::mapLiteral(bool) {
 
 void Compiler::index(bool canAssign) {
     // The object is already on the stack; the "[" is consumed.
-    expression();
+    bool hasStart = false;
+    if (!check(TokenType::COLON)) {
+        expression(); // the index, or the start of a slice
+        hasStart = true;
+    }
+    if (match(TokenType::COLON)) {
+        // a[start:end], either side optional: an omitted bound pushes nothing and its flag bit stays clear. (A ternary inside the brackets, a[c ? 1 : 2], is consumed whole by expression(), so a ':' seen here is the slice's.)
+        bool hasEnd = false;
+        if (!check(TokenType::RIGHT_BRACKET)) {
+            expression();
+            hasEnd = true;
+        }
+        consume(TokenType::RIGHT_BRACKET, "Expect ']' after slice.");
+        emitByte(OpCode::OP_SLICE);
+        emitByte(static_cast<uint8_t>((hasStart ? 1 : 0) | (hasEnd ? 2 : 0)));
+        return; // a slice is not an assignment target: an "=" after it is reported by the caller
+    }
     consume(TokenType::RIGHT_BRACKET, "Expect ']' after index.");
 
     OpCode compoundOp = OpCode::OP_ADD; // only meaningful when compoundAssignOp() returns true below
@@ -1193,6 +1216,7 @@ const Compiler::ParseRule& Compiler::getRule(TokenType type) {
     static const ParseRule stringRule     = { &Compiler::stringLiteral, nullptr,          Precedence::NONE };
     static const ParseRule literalRule    = { &Compiler::literal,      nullptr,           Precedence::NONE };
     static const ParseRule termRule       = { nullptr,                 &Compiler::binary, Precedence::TERM };
+    static const ParseRule powerRule      = { nullptr,                 &Compiler::power,  Precedence::POWER };
     static const ParseRule factorRule     = { nullptr,                 &Compiler::binary, Precedence::FACTOR };
     static const ParseRule minusRule      = { &Compiler::unary,        &Compiler::binary, Precedence::TERM }; // '-' is BOTH unary and binary
     static const ParseRule bangRule       = { &Compiler::unary,        nullptr,           Precedence::NONE }; // '!' is unary-only
@@ -1230,6 +1254,7 @@ const Compiler::ParseRule& Compiler::getRule(TokenType type) {
         case TokenType::SLASH:
         case TokenType::STAR:
         case TokenType::PERCENT:        return factorRule;
+        case TokenType::STAR_STAR:      return powerRule;
         case TokenType::BANG:           return bangRule;
         case TokenType::BANG_EQUAL:
         case TokenType::EQUAL_EQUAL:    return equalityRule;

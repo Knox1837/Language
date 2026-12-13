@@ -537,6 +537,7 @@ ExprPtr Parser::assignment() {
         {TokenType::STAR_EQUAL, TokenType::STAR},
         {TokenType::SLASH_EQUAL, TokenType::SLASH},
         {TokenType::PERCENT_EQUAL, TokenType::PERCENT},
+        {TokenType::STAR_STAR_EQUAL, TokenType::STAR_STAR},
     };
     for (auto& [compoundType, baseType] : compoundOps) {
         if (match({compoundType})) {
@@ -634,7 +635,18 @@ ExprPtr Parser::unary() {
         ExprPtr right = unary();
         return std::make_unique<Unary>(std::move(op), std::move(right));
     }
-    return call();
+    return power();
+}
+
+// base ** exponent. Binds tighter than a unary minus on its left (-2 ** 2 is -(2 ** 2), as in Python) but the exponent may itself be unary (2 ** -1), and it is right-associative (2 ** 3 ** 2 is 2 ** 9), because the exponent is parsed by unary(), which comes back here.
+ExprPtr Parser::power() {
+    ExprPtr base = call();
+    if (match({TokenType::STAR_STAR})) {
+        Token op = previous();
+        ExprPtr exponent = unary();
+        return std::make_unique<Binary>(std::move(base), std::move(op), std::move(exponent));
+    }
+    return base;
 }
 
 ExprPtr Parser::call() {
@@ -649,9 +661,18 @@ ExprPtr Parser::call() {
             expr = std::make_unique<Get>(std::move(expr), std::move(name));
         } else if (match({TokenType::LEFT_BRACKET})) {
             Token bracket = previous();
-            ExprPtr indexExpr = expression();
-            consume(TokenType::RIGHT_BRACKET, "Expect ']' after index.");
-            expr = std::make_unique<Index>(std::move(expr), std::move(bracket), std::move(indexExpr));
+            ExprPtr first; // the index, or the start of a slice
+            if (!check(TokenType::COLON)) first = expression();
+            if (match({TokenType::COLON})) {
+                // a[start:end] with either side optional. (A ternary inside the brackets, a[c ? 1 : 2], is consumed whole by expression() above, so a ':' seen here is the slice's.)
+                ExprPtr last;
+                if (!check(TokenType::RIGHT_BRACKET)) last = expression();
+                consume(TokenType::RIGHT_BRACKET, "Expect ']' after slice.");
+                expr = std::make_unique<Slice>(std::move(expr), std::move(bracket), std::move(first), std::move(last));
+            } else {
+                consume(TokenType::RIGHT_BRACKET, "Expect ']' after index.");
+                expr = std::make_unique<Index>(std::move(expr), std::move(bracket), std::move(first));
+            }
         } else {
             break;
         }

@@ -63,7 +63,8 @@ private:
     ExprPtr comparison();  // -> term ( (">" | ">=" | "<" | "<=") term )*
     ExprPtr term();        // -> factor ( ("-" | "+") factor )*
     ExprPtr factor();      // -> unary ( ("/" | "*") unary )*
-    ExprPtr unary();       // -> ("!" | "-") unary | call
+    ExprPtr unary();       // -> ("!" | "-") unary | power
+    ExprPtr power();       // -> call ( "**" unary )?
     ExprPtr call();        // -> primary ( "(" arguments? ")" | "." IDENTIFIER | "[" expression "]" )*
     ExprPtr finishCall(ExprPtr callee); // parses the argument list once "(" is seen
     ExprPtr primary();     // -> NUMBER | STRING | "true" | "false" | "nil" | "(" expr ")" | IDENTIFIER

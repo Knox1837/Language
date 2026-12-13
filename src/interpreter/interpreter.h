@@ -60,6 +60,7 @@ public:
     void visitSuperExpr(Super& expr) override;
     void visitArrayLiteralExpr(ArrayLiteral& expr) override;
     void visitIndexExpr(Index& expr) override;
+    void visitSliceExpr(Slice& expr) override;
     void visitIndexSetExpr(IndexSet& expr) override;
     void visitMapLiteralExpr(MapLiteral& expr) override;
     void visitCompoundSetExpr(CompoundSet& expr) override;
