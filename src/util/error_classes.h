@@ -9,6 +9,11 @@ inline const char* const kErrorClassNames[] = {
     "Error", "TypeError", "ValueError", "RangeError", "KeyError", "NameError", "ArityError", "IOError", "LimitError", "ImportError",
 };
 
+// Every class the prelude defines: the error classes above, then `Set`. Each engine looks all of these up after running the prelude, and an imported file shares them with the importing file.
+inline const char* const kPreludeClassNames[] = {
+    "Error", "TypeError", "ValueError", "RangeError", "KeyError", "NameError", "ArityError", "IOError", "LimitError", "ImportError", "Set",
+};
+
 // Which class a typed catch sees a language error as, from its kind (info["kind"]). A thrown value (kind "user") has no class of its own unless it is an instance.
 inline const char* errorClassNameForKind(const std::string& kind) {
     if (kind == "type") return "TypeError";
@@ -37,5 +42,57 @@ class ArityError < Error {}
 class IOError < Error {}
 class LimitError < Error {}
 class ImportError < Error {}
+
+// Set: a collection of distinct strings, numbers and booleans (the things a map can be keyed by), kept in a map. It only uses the methods of maps and arrays, never a global function, so a program's own variable called `keys` or `remove` cannot break it. Both engines print it as Set{...} (isSetBase, see lox_class.h).
+class Set {
+    init(items = nil) {
+        this.items = {};
+        if (items != nil) {
+            for (var x in items) { this.items[x] = true; }
+        }
+    }
+    get size() { return this.items.length(); }
+    isEmpty() { return this.items.length() == 0; }
+    has(x) { return this.items.hasKey(x); }
+    add(x) {
+        if (this.items.hasKey(x)) { return false; }
+        this.items[x] = true;
+        return true;
+    }
+    remove(x) {
+        if (!this.items.hasKey(x)) { return false; }
+        this.items.remove(x);
+        return true;
+    }
+    clear() { this.items = {}; }
+    values() { return this.items.keys(); }
+    copy() { return Set(this.items.keys()); }
+    union(other) {
+        var result = Set(this.items.keys());
+        for (var x in other.values()) { result.add(x); }
+        return result;
+    }
+    intersection(other) {
+        var result = Set();
+        for (var x in this.items.keys()) {
+            if (other.has(x)) { result.add(x); }
+        }
+        return result;
+    }
+    difference(other) {
+        var result = Set();
+        for (var x in this.items.keys()) {
+            if (!other.has(x)) { result.add(x); }
+        }
+        return result;
+    }
+    isSubsetOf(other) {
+        for (var x in this.items.keys()) {
+            if (!other.has(x)) { return false; }
+        }
+        return true;
+    }
+    equals(other) { return this.size == other.size and this.isSubsetOf(other); }
+}
 )";
 }

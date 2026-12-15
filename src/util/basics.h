@@ -4,8 +4,28 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <string>
 #include <vector>
+
+// getenv()
+// The value of an environment variable. False if it is not set (an empty name, or one containing '=' or a NUL, is never set). A variable set to the empty string is found, with the value "".
+inline bool readEnvironmentVariable(const std::string& name, std::string& value) {
+    if (name.empty() || name.find('=') != std::string::npos || name.find('\0') != std::string::npos) return false;
+#if defined(_MSC_VER)
+    char* buffer = nullptr;
+    size_t size = 0;
+    if (_dupenv_s(&buffer, &size, name.c_str()) != 0 || buffer == nullptr) return false;
+    value = buffer;
+    std::free(buffer);
+    return true;
+#else
+    const char* found = std::getenv(name.c_str());
+    if (found == nullptr) return false;
+    value = found;
+    return true;
+#endif
+}
 
 // range()
 

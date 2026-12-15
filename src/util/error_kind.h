@@ -26,6 +26,7 @@ inline std::string classifyError(const std::string& message) {
         {"Argument must be positive", "value"}, {"min must not be greater", "value"}, {"delimiter must not be empty", "value"},
         {"old string must not be empty", "value"}, {"Invalid number:", "value"}, {"Number out of range:", "value"},
         {"Map key can't be NaN", "value"}, {"ord() argument", "value"}, {"chr() argument", "value"},
+        {"Invalid JSON", "value"}, {"JSON can't", "value"}, {"jsonStringify() indent", "value"}, {"Can't convert", "type"},
         {"range() arguments", "value"}, {"range() step", "value"},
         // a position that does not exist
         {"Array index out of range", "range"}, {"Index out of range", "range"}, {"String index out of range", "range"},
