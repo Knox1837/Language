@@ -25,6 +25,8 @@ public:
     bool isSubclassOf(const LoxClass* ancestor) const;
     // Does this class descend from the built-in `Error`? Instances of such classes print as "Name: message".
     bool isErrorClass() const;
+    bool isSetClass() const;
+    bool isSetBase = false; // set on the built-in Set class itself: its instances print as Set{...}
     bool isErrorBase = false; // set on the built-in Error class itself, once the prelude has defined it
 
     int arity() const override;   // arity of init() if defined, else 0

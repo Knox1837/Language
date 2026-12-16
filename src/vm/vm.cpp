@@ -37,10 +37,11 @@ void VM::installErrorClasses() {
     run();
     frames.clear();
     stack.clear();
-    for (const char* name : kErrorClassNames) {
+    for (const char* name : kPreludeClassNames) {
         errorClasses[name] = asVMClass(mainModule->globals.at(name));
     }
     errorClasses.at("Error")->isErrorBase = true;
+    errorClasses.at("Set")->isSetBase = true;
 }
 
 namespace {

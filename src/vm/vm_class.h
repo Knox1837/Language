@@ -41,6 +41,13 @@ public:
         }
         return false;
     }
+    bool isSetClass() const {
+        for (const VMClass* klass = this; klass != nullptr; klass = klass->superclass.get()) {
+            if (klass->isSetBase) return true;
+        }
+        return false;
+    }
+    bool isSetBase = false; // set on the built-in Set class itself: its instances print as Set{...}
     bool isErrorBase = false; // set on the built-in Error class itself, once the prelude has defined it
 
     // Same walk up the chain, for the static methods (a subclass inherits its parent's).

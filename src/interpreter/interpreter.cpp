@@ -29,7 +29,7 @@ Interpreter::Interpreter(const Interpreter* errorClassesFrom) {
     if (errorClassesFrom) {
         // An imported file's interpreter shares the importer's error classes, so an error object made in either is of the one `Error` and a typed catch recognises it.
         errorClasses = errorClassesFrom->errorClasses;
-        for (const char* name : kErrorClassNames) {
+        for (const char* name : kPreludeClassNames) {
             environment->define(name, Value{std::static_pointer_cast<Callable>(errorClasses.at(name))});
         }
     } else {
@@ -43,11 +43,12 @@ void Interpreter::installErrorClasses() {
     Parser parser(lexer.scanTokens());
     preludeStatements = parser.parse();
     run(preludeStatements);
-    for (const char* name : kErrorClassNames) {
+    for (const char* name : kPreludeClassNames) {
         Value value = environment->get(Token(TokenType::IDENTIFIER, name, 0));
         errorClasses[name] = std::dynamic_pointer_cast<LoxClass>(std::get<std::shared_ptr<Callable>>(value));
     }
     errorClasses.at("Error")->isErrorBase = true;
+    errorClasses.at("Set")->isSetBase = true;
 }
 
 Interpreter::~Interpreter() = default; // must live here, not the header — see interpreter.h's comment

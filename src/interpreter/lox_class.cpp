@@ -39,6 +39,13 @@ bool LoxClass::isErrorClass() const {
     return false;
 }
 
+bool LoxClass::isSetClass() const {
+    for (const LoxClass* klass = this; klass != nullptr; klass = klass->superclass.get()) {
+        if (klass->isSetBase) return true;
+    }
+    return false;
+}
+
 int LoxClass::arity() const {
     // const_cast is safe here: findMethod only reads the methods map.
     auto* self = const_cast<LoxClass*>(this);

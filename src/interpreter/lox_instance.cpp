@@ -2,6 +2,8 @@
 #include "lox_instance.h"
 #include "lox_class.h"
 #include "environment.h" // for RuntimeError
+#include "map_object.h"
+#include "../util/map_key.h"
 
 LoxInstance::LoxInstance(std::shared_ptr<LoxClass> klass) : klass(std::move(klass)) {}
 
@@ -41,6 +43,20 @@ void LoxInstance::set(const Token& name, const Value& value) {
 }
 
 std::string LoxInstance::toString() const {
+    if (klass->isSetClass()) {
+        // a Set prints its elements, in the order values() gives them, the way an array prints its own: Set{1, 2, 3}
+        std::string out = klass->name + "{";
+        auto items = fields.find("items");
+        if (items != fields.end() && std::holds_alternative<std::shared_ptr<MapObject>>(items->second)) {
+            bool first = true;
+            for (const auto& entry : std::get<std::shared_ptr<MapObject>>(items->second)->entries) {
+                if (!first) out += ", ";
+                first = false;
+                out += stringifyValue(keyToValue<Value>(entry.first));
+            }
+        }
+        return out + "}";
+    }
     if (klass->isErrorClass()) {
         auto message = fields.find("message");
         std::string text = message == fields.end() ? "" : stringifyValue(message->second);
