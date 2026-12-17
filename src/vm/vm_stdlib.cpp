@@ -2,6 +2,8 @@
 #include "vm_stdlib.h"
 #include "../util/number_format.h"
 #include "../util/basics.h"
+#include "../util/json.h"
+#include "../util/map_key.h"
 #include "vm.h"
 #include "vm_array.h"
 #include "vm_array_lib.h"
@@ -40,6 +42,20 @@ static std::string stringifyImpl(const VMValue& value, std::vector<const void*>&
     if (isVMClass(value)) return "<class " + asVMClass(value)->name + ">";
     if (isVMInstance(value)) {
         auto instance = asVMInstance(value);
+        if (instance->klass->isSetClass()) {
+            // a Set prints its elements, in the order values() gives them, the way an array prints its own: Set{1, 2, 3}
+            std::string out = instance->klass->name + "{";
+            auto items = instance->fields.find("items");
+            if (items != instance->fields.end() && isVMMap(items->second)) {
+                bool first = true;
+                for (const auto& entry : asVMMap(items->second)->entries) {
+                    if (!first) out += ", ";
+                    first = false;
+                    out += stringifyImpl(keyToValue<VMValue>(entry.first), visiting);
+                }
+            }
+            return out + "}";
+        }
         if (instance->klass->isErrorClass()) {
             // an Error object prints as "Name: message" (just "Name" when the message is empty)
             auto message = instance->fields.find("message");
@@ -522,7 +538,132 @@ static void registerRange(Globals& globals) {
 
 // io
 
+// JSON <-> VM values (the text handling itself is in util/json.h, shared with the tree-walker, whose io_lib.cpp has the same conversions).
+static VMValue vmFromJson(const JsonValue& json) {
+    switch (json.type) {
+        case JsonValue::Type::Null: return VMValue{};
+        case JsonValue::Type::Bool: return VMValue{json.boolean};
+        case JsonValue::Type::Number: return VMValue{json.number};
+        case JsonValue::Type::String: return VMValue{json.text};
+        case JsonValue::Type::Array: {
+            auto array = std::make_shared<VMArray>();
+            array->elements.reserve(json.items.size());
+            for (const JsonValue& item : json.items) array->elements.push_back(vmFromJson(item));
+            return VMValue{array};
+        }
+        case JsonValue::Type::Object: {
+            auto map = std::make_shared<VMMap>();
+            for (size_t i = 0; i < json.items.size(); i++) putKey(map->entries, VMValue{json.keys[i]}, vmFromJson(json.items[i]));
+            return VMValue{map};
+        }
+    }
+    return VMValue{};
+}
+
+static std::string vmKeyText(const MapKey& key) {
+    if (const bool* b = std::get_if<bool>(&key.value)) return *b ? "true" : "false";
+    if (const double* d = std::get_if<double>(&key.value)) return formatNumber(*d);
+    return std::get<std::string>(key.value);
+}
+
+static bool vmToJson(const VMValue& value, JsonValue& out, std::vector<const void*>& path, std::string& error) {
+    if (isVMNil(value)) {
+        out.type = JsonValue::Type::Null;
+    } else if (isVMBool(value)) {
+        out.type = JsonValue::Type::Bool;
+        out.boolean = asVMBool(value);
+    } else if (isVMNumber(value)) {
+        if (!std::isfinite(asVMNumber(value))) {
+            error = "JSON can't hold NaN or infinity.";
+            return false;
+        }
+        out.type = JsonValue::Type::Number;
+        out.number = asVMNumber(value);
+    } else if (isVMString(value)) {
+        out.type = JsonValue::Type::String;
+        out.text = asVMString(value);
+    } else if (isVMArray(value) || isVMMap(value)) {
+        const void* identity = isVMArray(value) ? static_cast<const void*>(asVMArray(value).get()) : static_cast<const void*>(asVMMap(value).get());
+        for (const void* open : path) {
+            if (open == identity) {
+                error = "JSON can't hold a value that contains itself.";
+                return false;
+            }
+        }
+        if (static_cast<int>(path.size()) >= kMaxJsonDepth) {
+            error = "JSON can't nest deeper than " + std::to_string(kMaxJsonDepth) + " levels.";
+            return false;
+        }
+        path.push_back(identity);
+        if (isVMArray(value)) {
+            out.type = JsonValue::Type::Array;
+            for (const VMValue& element : asVMArray(value)->elements) {
+                out.items.emplace_back();
+                if (!vmToJson(element, out.items.back(), path, error)) return false;
+            }
+        } else {
+            out.type = JsonValue::Type::Object;
+            for (const auto& entry : asVMMap(value)->entries) {
+                std::string name = vmKeyText(entry.first);
+                for (const std::string& seen : out.keys) {
+                    if (seen == name) {
+                        error = "JSON can't hold two map keys that become the same text: \"" + name + "\".";
+                        return false;
+                    }
+                }
+                out.keys.push_back(std::move(name));
+                out.items.emplace_back();
+                if (!vmToJson(entry.second, out.items.back(), path, error)) return false;
+            }
+        }
+        path.pop_back();
+    } else {
+        const char* kind = isVMInstance(value) ? "an instance"
+                         : (isVMClosure(value) || isVMFunction(value) || isVMNative(value) || isVMClass(value) || isVMBoundMethod(value)) ? "a function" : "a module";
+        error = std::string("Can't convert ") + kind + " to JSON.";
+        return false;
+    }
+    return true;
+}
+
 static void registerIo(Globals& globals) {
+    // jsonParse(text) / jsonStringify(value, indent?) / getenv(name): see util/json.h and util/basics.h; the tree-walker's io_lib.cpp has the same three.
+    define(globals, "jsonParse", 1, [](std::vector<VMValue>& args, VMValue& result, std::string& error) {
+        if (!needString(args[0], error)) return false;
+        JsonValue json;
+        if (!parseJson(asVMString(args[0]), json, error)) return false;
+        result = vmFromJson(json);
+        return true;
+    });
+    {
+        auto stringify = std::make_shared<VMNative>("jsonStringify", 1, [](std::vector<VMValue>& args, VMValue& result, std::string& error) {
+            int indent = 0;
+            if (args.size() == 2) {
+                if (!needNumber(args[1], error)) return false;
+                const double requested = asVMNumber(args[1]);
+                if (!(requested >= 0 && requested <= 10) || requested != std::floor(requested)) {
+                    error = "jsonStringify() indent must be a whole number from 0 to 10.";
+                    return false;
+                }
+                indent = static_cast<int>(requested);
+            }
+            JsonValue json;
+            std::vector<const void*> path;
+            if (!vmToJson(args[0], json, path, error)) return false;
+            result = jsonToText(json, indent);
+            return true;
+        });
+        stringify->maxArity = 2;
+        globals["jsonStringify"] = VMValue{stringify};
+    }
+    define(globals, "getenv", 1, [](std::vector<VMValue>& args, VMValue& result, std::string& error) {
+        if (!needString(args[0], error)) return false;
+        std::string value;
+        if (readEnvironmentVariable(asVMString(args[0]), value)) result = std::move(value);
+        else result = VMValue{};
+        return true;
+    });
+
     // input(): reads a full line from stdin. Returns "" (not an error) on EOF or stream failure, so a script can loop until it sees an empty string.
     define(globals, "input", 0, [](std::vector<VMValue>&, VMValue& result, std::string&) {
         std::string line;
