@@ -2063,3 +2063,32 @@ Four small built-ins. `type()` already gives a value's type name, so no `typeof`
   so `a ** b` and `pow(a, b)` agree, including `0 ** -1` (infinity: unlike `/`, there is no zero check, as for `pow`).
 - **`//` is not an operator** because it starts a line comment in this language; floor division is `floor(a / b)`.
 - **Not done.** Slice steps (`a[::2]`), assigning to a slice, bitwise operators, slices of maps.
+
+
+## JSON, getenv and Set
+
+- **JSON is written once** in `util/json.h`, as a parser and a writer over a plain tree (`JsonValue`: null, bool, number, string,
+  array, object with its member names in a parallel vector). `jsonParse` / `jsonStringify` in each engine (`io_lib.cpp`,
+  `vm_stdlib.cpp`) are thin: parse into the tree and convert it to that engine's arrays/maps/strings (`fromJson` /
+  `vmFromJson`), or convert the engine's value into the tree (`toJson` / `vmToJson`) and write it. So both engines accept exactly
+  the same texts and give the same messages. No `.cpp` was added, so `CMakeLists.txt` did not change.
+- **Strictness.** RFC 8259 and nothing more. Errors carry the line and column of the byte where parsing stopped, and the message
+  starts `Invalid JSON` (kind `"value"`, see `error_kind.h`). The parser recurses once per level of nesting and refuses more than
+  `kMaxJsonDepth` (200); both converters use the same limit, so a deep value can't overflow the C++ stack on either side. A cycle is
+  found with the list of arrays/maps currently being converted (`path`), so a shared but acyclic array is fine.
+- **Output choices.** Compact by default, `indent` 1..10 spaces for pretty output. Members come out in the map's own key order
+  (deterministic). A number or boolean map key becomes its text, and two keys that become the same text are an error rather than
+  a silently duplicated member. `-0` is written `0`. Strings are escaped minimally; non-ASCII bytes are written as they are, and
+  invalid UTF-8 in a script string is not checked (strings are byte strings everywhere in the language).
+- **`getenv`** is `readEnvironmentVariable` in `util/basics.h` (`_dupenv_s` on MSVC, `std::getenv` elsewhere), returning nil when
+  the variable is not set.
+- **`Set` is a class in the prelude** (`util/error_classes.h`, which now lists `kPreludeClassNames`: the error classes, then `Set`),
+  not a new value type. It keeps its elements as the keys of a map in the field `items`, so key rules, ordering and errors come
+  from maps for free, and nothing in either engine's value representation, GC or equality changed. Its methods only use
+  *method-call syntax* on that map and on arrays (`this.items.hasKey(x)`), never a global function, so a program that has its own
+  variable called `keys` or `remove` cannot break it. The only thing special-cased in the engines is printing: `isSetBase` on the
+  class (like `isErrorBase`) makes `LoxInstance::toString` / the VM's `stringifyImpl` print `Name{a, b}` from `items`.
+  Imports share the importer's classes exactly as they share the error classes (the loop over `kPreludeClassNames`).
+- **Known limits.** A set is not iterable (`for (x in set.values())`), `==` compares identity (`equals()` compares contents),
+  there is no `toString` hook for user classes (the printing is special-cased), and the error for an unusable element is the map's
+  (`Map keys must be strings, numbers or booleans.`). Startup grew by well under a millisecond for the extra prelude class.

@@ -1172,6 +1172,40 @@ try {
 - Errors are reported at the line of the call, like every native function (see
   below).
 
+**JSON and environment**
+
+| Function | Signature | Notes |
+|---|---|---|
+| `jsonParse(text)` | string → value | the value a JSON text holds: an object becomes a **map**, an array an array, `null` becomes `nil`, and strings, numbers and `true`/`false` are themselves. A malformed text is a catchable `ValueError` (`Invalid JSON at line 3, column 8: unexpected character 'o'.`) |
+| `jsonStringify(value)` / `jsonStringify(value, indent)` | any, optional number → string | the JSON text for a value: compact (`{"a":1,"b":[1,2]}`) or, with an indent of 1 to 10, one member per line with that many spaces per level |
+| `getenv(name)` | string → string or nil | the value of an environment variable, or `nil` if it is not set (a variable set to nothing gives `""`) |
+
+- **`jsonParse` is strict JSON** (RFC 8259): no comments, no trailing commas, no single
+  quotes, no unquoted keys, no leading zeros (`01`), no `NaN` or `Infinity`, and a number
+  too large for a double (`1e999`) is refused. Any value may be the whole text (`"5"`,
+  `"null"`). `\uXXXX` escapes become UTF-8, and a surrogate pair gives one character;
+  an unpaired surrogate, a raw control character inside a string, and anything after
+  the value are errors. A repeated member name keeps the **last** value. Nesting more
+  than **200** levels deep is refused (`nested deeper than 200 levels`), so hostile input
+  can't crash the program. A non-string argument is `Expected a string argument.`
+- **`jsonStringify` writes** `nil`, booleans, numbers, strings, arrays and maps. Numbers
+  print the way `print` shows them (`-0` is written `0`), and a string is escaped
+  (`"` `\` and the control characters; other characters, including non-ASCII text, are
+  written as they are). A map's members come out in the map's own key order
+  (booleans, then numbers ascending, then strings), and a number or boolean key becomes
+  its text (`{1: "a"}` gives `{"1":"a"}`). **Errors** (kind `"type"` or `"value"`):
+  `Can't convert a function to JSON.` (functions, built-ins and classes),
+  `Can't convert an instance to JSON.` (an instance, a module likewise),
+  `JSON can't hold NaN or infinity.`, `JSON can't hold a value that contains itself.`
+  (an array or map that holds itself, however deep; the same array in two places is
+  fine), `JSON can't hold two map keys that become the same text: "1".` (`{1: x, "1": y}`),
+  `JSON can't nest deeper than 200 levels.`, and
+  `jsonStringify() indent must be a whole number from 0 to 10.`
+- A round trip is stable: `jsonStringify(jsonParse(text))` is the compact form of `text`
+  (with members in key order), and parsing that gives back an equal structure.
+- `getenv("")` and a name containing `=` are never set, so they give `nil`. On
+  Windows the lookup ignores case, as the system does.
+
 **Errors**
 
 | Function | Signature | Notes |
@@ -1399,14 +1433,56 @@ try {
   in, which is the one named by the nearest `module ...` entry below it (or the
   main script).
 
+### Sets
+
+`Set` is a built-in class (defined, like `Error`, by a prelude in mylang itself, so both
+engines behave the same and a program can subclass it). A set holds **distinct** values;
+the elements must be strings, numbers or booleans, the same things a map can be keyed by
+(anything else is `Map keys must be strings, numbers or booleans.`).
+
+```
+var s = Set([3, 1, 2, 3]);       // from an array (a string gives its characters, a map its keys)
+print s;                          // Set{1, 2, 3}
+print s.size;                     // 3   (a property, not a call)
+s.add(4);                         // true: it was new
+s.add(4);                         // false: it was already there
+s.remove(1);                      // true
+print s.has(2);                   // true
+print s.union(Set([9]));          // Set{2, 3, 4, 9}
+```
+
+| Member | Result |
+|---|---|
+| `Set()` / `Set(items)` | a new set, empty or holding the elements of an array, the characters of a string or the keys of a map |
+| `s.size` | the number of elements |
+| `s.isEmpty()` | whether there are none |
+| `s.has(x)` | whether `x` is in the set |
+| `s.add(x)` / `s.remove(x)` | change the set in place; each returns whether anything changed |
+| `s.clear()` | removes everything |
+| `s.values()` | the elements as a new array, in a fixed order: booleans (`false` first), numbers ascending, then strings bytewise |
+| `s.copy()` | a new set with the same elements |
+| `a.union(b)` / `a.intersection(b)` / `a.difference(b)` | a **new** set; neither operand changes. `b` must be a set |
+| `a.isSubsetOf(b)` / `a.equals(b)` | whether every element of `a` is in `b` / whether both hold exactly the same elements |
+
+- A set prints as `Set{1, 2, 3}` (a subclass prints with its own name) with its elements
+  in the `values()` order, **not** the order they were added. It works inside arrays,
+  maps and `"${...}"`.
+- `==` on sets compares **identity**, like any two instances: use `a.equals(b)`.
+- A set is not iterable itself: write `for (var x in s.values()) { ... }`.
+- `type(s)` is `"instance"`. The elements live in a map in the field `items`; use the
+  methods rather than that field.
+- The class is defined in every file, and an imported file shares the importer's `Set`.
+  A program may define its own `class Set` (or a variable of that name): it simply
+  hides the built-in one in that file.
+
 ### Error kinds
 
 `info["kind"]` lets a handler tell errors apart without comparing message text:
 
 | Kind | What went wrong | Examples |
 |---|---|---|
-| `"type"` | a value of the wrong type | `1 + "a"`, `-"a"`, spreading a non-array (`f(...5)`), `len(5)`, calling a number, `[1]["a"]`, `for (var x in 42)`, `nil[0]`, `s[0] = "x"` on a string |
-| `"value"` | the right type, but a value the operation can't accept | `1 / 0`, `1 % 0`, `sqrt(-1)`, `randomInt(5, 1)`, `split(s, "")`, `replace(s, "", x)`, a NaN map key, `range(0, 5, 0)`, `chr(-1)`, `ord("ab")` |
+| `"type"` | a value of the wrong type | `jsonStringify(print)`, `Set([[1]])`, `1 + "a"`, `-"a"`, spreading a non-array (`f(...5)`), `len(5)`, calling a number, `[1]["a"]`, `for (var x in 42)`, `nil[0]`, `s[0] = "x"` on a string |
+| `"value"` | the right type, but a value the operation can't accept | `jsonParse("[1,")`, `jsonStringify(1, 99)`, `1 / 0`, `1 % 0`, `sqrt(-1)`, `randomInt(5, 1)`, `split(s, "")`, `replace(s, "", x)`, a NaN map key, `range(0, 5, 0)`, `chr(-1)`, `ord("ab")` |
 | `"range"` | a position that does not exist | `[1, 2][5]`, `"abc"[9]`, `pop([])`, `exit(3000000000)` |
 | `"key"` | a map key that is not there | `{"a": 1}["b"]` |
 | `"name"` | a name that is not defined | an undefined variable, property or method |
