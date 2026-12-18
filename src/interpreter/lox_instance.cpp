@@ -2,6 +2,7 @@
 #include "lox_instance.h"
 #include "lox_class.h"
 #include "environment.h" // for RuntimeError
+#include "interpreter.h" // Interpreter::active(), to call a toString() method
 #include "map_object.h"
 #include "../util/map_key.h"
 
@@ -42,7 +43,22 @@ void LoxInstance::set(const Token& name, const Value& value) {
     fields[name.lexeme] = value; // fields are created on first assignment — no fixed field list
 }
 
-std::string LoxInstance::toString() const {
+std::string LoxInstance::toString() {
+    // A method named toString on the class (or inherited) is the instance's text. A getter of that name is not (it is a property, not a method to call), and neither is a field that holds a function.
+    auto method = klass->findMethod("toString");
+    Interpreter* interpreter = Interpreter::active();
+    if (method && !method->isGetter() && interpreter) {
+        const Token where(TokenType::IDENTIFIER, "toString", 0); // line 0: the call site (str, join, print) fills in its own line
+        if (method->arity() > 0) throw RuntimeError(where, arityMessage(method->arity(), method->maxArity(), 0));
+        std::vector<Value> noArguments;
+        Value text = method->bind(shared_from_this())->call(*interpreter, noArguments);
+        if (!std::holds_alternative<std::string>(text)) throw RuntimeError(where, "toString() must return a string.");
+        return std::get<std::string>(text);
+    }
+    return defaultString(true);
+}
+
+std::string LoxInstance::defaultString(bool runMethods) const {
     if (klass->isSetClass()) {
         // a Set prints its elements, in the order values() gives them, the way an array prints its own: Set{1, 2, 3}
         std::string out = klass->name + "{";
@@ -52,14 +68,14 @@ std::string LoxInstance::toString() const {
             for (const auto& entry : std::get<std::shared_ptr<MapObject>>(items->second)->entries) {
                 if (!first) out += ", ";
                 first = false;
-                out += stringifyValue(keyToValue<Value>(entry.first));
+                out += runMethods ? stringifyValue(keyToValue<Value>(entry.first)) : stringifyValuePlain(keyToValue<Value>(entry.first));
             }
         }
         return out + "}";
     }
     if (klass->isErrorClass()) {
         auto message = fields.find("message");
-        std::string text = message == fields.end() ? "" : stringifyValue(message->second);
+        std::string text = message == fields.end() ? "" : runMethods ? stringifyValue(message->second) : stringifyValuePlain(message->second);
         return text.empty() ? klass->name : klass->name + ": " + text;
     }
     return "<instance of " + klass->name + ">";

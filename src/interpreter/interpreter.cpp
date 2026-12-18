@@ -61,7 +61,21 @@ void Interpreter::setSharedModuleLoader(std::shared_ptr<ModuleLoader> loader) {
     moduleLoader = std::move(loader);
 }
 
+namespace {
+Interpreter* activeInterpreter = nullptr; // constant-initialized, so safe however static initialization is ordered
+
+// Makes an interpreter the active one for as long as it lives, and puts the previous one back (also when an error passes through): an import runs its file in its own interpreter, nested in the importer's.
+struct ActiveInterpreterScope {
+    Interpreter* saved;
+    explicit ActiveInterpreterScope(Interpreter* interpreter) : saved(activeInterpreter) { activeInterpreter = interpreter; }
+    ~ActiveInterpreterScope() { activeInterpreter = saved; }
+};
+}
+
+Interpreter* Interpreter::active() { return activeInterpreter; }
+
 void Interpreter::run(const std::vector<StmtPtr>& statements) {
+    ActiveInterpreterScope activeScope(this);
     for (const auto& stmt : statements) {
         if (!stmt) continue; // a failed declaration() during parsing leaves a null entry
         execute(*stmt);
@@ -82,18 +96,35 @@ static std::vector<TraceEntry> currentTrace(int errorLine) {
 }
 
 bool Interpreter::interpret(const std::vector<StmtPtr>& statements) {
+    ActiveInterpreterScope activeScope(this); // still active while the error below is described: a toString() may run then
+    std::optional<RuntimeError> failure; // the catch block only copies the error; everything else happens after it (see runTryCatch)
     try {
         run(statements);
     } catch (const RuntimeError& error) {
-        std::cerr << "[line " << error.token.line << "] Runtime error: " << error.what() << "\n";
-        // The trace is printed only when the error happened inside a function or an import: for one at the top level of the script it would only repeat the line above.
-        if (!callStack().empty()) {
-            for (const std::string& line : formatTrace(currentTrace(error.token.line))) std::cerr << "  " << line << "\n";
-        }
-        callStack().clear(); // nothing is running any more; a later REPL line starts clean
-        return false;
+        failure = error;
     }
-    return true;
+    if (!failure) return true;
+
+    const RuntimeError& error = *failure;
+    // The trace is printed only when the error happened inside a function or an import: for one at the top level of the script it would only repeat the line above. It is read now, before any toString() below runs.
+    std::vector<std::string> traceLines;
+    if (!callStack().empty()) traceLines = formatTrace(currentTrace(error.token.line));
+
+    std::string text = error.what();
+    if (error.thrown && std::holds_alternative<std::shared_ptr<LoxInstance>>(*error.thrown)) {
+        // A thrown instance prints through its toString(), if its class has one. That is user code running with the error already set aside: if it fails as well, the plain text stands.
+        std::optional<std::string> described;
+        try {
+            described = stringifyValue(*error.thrown);
+        } catch (const RuntimeError&) {
+        }
+        if (described) text = *described;
+    }
+
+    std::cerr << "[line " << error.token.line << "] Runtime error: " << text << "\n";
+    for (const std::string& line : traceLines) std::cerr << "  " << line << "\n";
+    callStack().clear(); // nothing is running any more; a later REPL line starts clean
+    return false;
 }
 
 Value Interpreter::evaluate(Expr& expr) {
@@ -405,7 +436,20 @@ void Interpreter::visitExpressionStmt(ExpressionStmt& stmt) {
 
 void Interpreter::visitPrintStmt(PrintStmt& stmt) {
     Value value = evaluate(*stmt.expression);
-    std::cout << stringifyValue(value) << "\n";
+    CallLineScope callLine(stmt.keyword.line); // a toString() that runs from here records this line as where it was called from
+    std::string text;
+    std::optional<RuntimeError> failure; // the catch block only copies the error (a rethrow per level of a toString() that prints `this` would pile up on the stack on Windows, see runTryCatch)
+    try {
+        text = stringifyValue(value);
+    } catch (const RuntimeError& error) {
+        failure = error;
+    }
+    if (failure) {
+        // toString() needing arguments or not returning a string is raised with line 0, like a native's error: it gets the line of this print.
+        if (failure->token.line == 0) throw RuntimeError(stmt.keyword, failure->what());
+        throw *failure;
+    }
+    std::cout << text << "\n";
 }
 
 void Interpreter::visitVarStmt(VarStmt& stmt) {

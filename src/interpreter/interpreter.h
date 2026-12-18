@@ -20,6 +20,9 @@ public:
     explicit Interpreter(const Interpreter* errorClassesFrom = nullptr);
     ~Interpreter(); // defined in interpreter.cpp, where ModuleLoader is a complete type (needed because unique_ptr<ModuleLoader>'s destructor requires the full definition, which this header only forward-declares)
 
+    // The interpreter that is running right now (interpret() and run() set it for their duration), or nullptr. stringifyValue is a free function with no interpreter parameter; it finds the one to call a toString() method with here. Any interpreter will do: a function runs in its own closure's scope, whichever interpreter calls it.
+    static Interpreter* active();
+
     // Exposes the global scope so ModuleLoader can wrap it in a ModuleObject after running an imported file's top-level code.
     std::shared_ptr<Environment> getGlobalEnvironment() const { return environment; }
 

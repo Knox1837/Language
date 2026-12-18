@@ -19,9 +19,9 @@ struct RuntimeError : std::runtime_error {
         : std::runtime_error(message), token(std::move(token)) {}
 };
 
-// error(value) as a RuntimeError: the message (what an uncaught error prints) is the value's printed form. A named function, not a second constructor, because a string literal would convert to Value (as a bool!) as readily as to std::string and make every `RuntimeError(token, "...")` ambiguous.
+// error(value) as a RuntimeError: the message is the value's plain printed form (never a toString() call: a call site re-makes the error on its way out, and a `catch` never needs the text). An uncaught error prints the value through its toString() when it has one, see Interpreter::interpret. A named function, not a second constructor, because a string literal would convert to Value (as a bool!) as readily as to std::string and make every `RuntimeError(token, "...")` ambiguous.
 inline RuntimeError makeThrownError(Token token, const Value& value) {
-    RuntimeError error(std::move(token), stringifyValue(value));
+    RuntimeError error(std::move(token), stringifyValuePlain(value));
     error.thrown = value;
     return error;
 }

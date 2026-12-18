@@ -4,11 +4,11 @@
 #include <memory>
 #include "../ast/expr.h"
 
-class Callable;     // callable.h — functions AND classes (calling a class constructs an instance)
-class LoxInstance;   // lox_instance.h — a runtime object with fields, created from a class
-class ArrayObject;   // array_object.h — a runtime array, holding a vector<Value>
-class MapObject;      // map_object.h — a runtime map/dictionary with string keys
-class ModuleObject;   // module_object.h — a namespace object created by `import ... as name`
+class Callable;     // callable.h - functions AND classes (calling a class constructs an instance)
+class LoxInstance;   // lox_instance.h - a runtime object with fields, created from a class
+class ArrayObject;   // array_object.h - a runtime array, holding a vector<Value>
+class MapObject;      // map_object.h - a runtime map/dictionary with string keys
+class ModuleObject;   // module_object.h - a namespace object created by `import ... as name`
 
 using Value = std::variant<std::monostate, double, bool, std::string,
                             std::shared_ptr<Callable>, std::shared_ptr<LoxInstance>,
@@ -29,6 +29,9 @@ inline bool isTruthy(const Value& value) {
     return true;
 }
 
-// Converts a runtime value to its printable string form (used by `print`).
+// Converts a runtime value to its printable string form (used by `print`, str(), join(), string interpolation). An instance whose class has a toString() method (see the spec) is converted by calling it, wherever it is: on its own or inside an array or map; so this can run user code and raise a RuntimeError.
 // Declared here, defined in value.cpp because it needs Callable::toString() and LoxInstance::toString(), which aren't fully defined until their own headers.
 std::string stringifyValue(const Value& value);
+
+// The same text, but never runs user code: an instance prints as its built-in form (Set{...}, Name: message, <instance of Name>) even if its class has a toString(). For places that must not fail or have side effects (the message stored with a thrown value).
+std::string stringifyValuePlain(const Value& value);

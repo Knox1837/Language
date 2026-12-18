@@ -8,7 +8,19 @@
 #include "map_object.h"
 #include "module_object.h"
 
-std::string stringifyValue(const Value& value) {
+namespace {
+std::string stringifyImpl(const Value& value, bool runMethods);
+
+std::string stringifyInstance(const std::shared_ptr<LoxInstance>& instance, bool runMethods) {
+    return runMethods ? instance->toString() : instance->defaultString(false);
+}
+}
+
+std::string stringifyValue(const Value& value) { return stringifyImpl(value, true); }
+std::string stringifyValuePlain(const Value& value) { return stringifyImpl(value, false); }
+
+namespace {
+std::string stringifyImpl(const Value& value, bool runMethods) {
     if (std::holds_alternative<std::monostate>(value)) return "nil";
     if (std::holds_alternative<bool>(value)) return std::get<bool>(value) ? "true" : "false";
     if (std::holds_alternative<double>(value)) {
@@ -18,27 +30,31 @@ std::string stringifyValue(const Value& value) {
         return std::get<std::shared_ptr<Callable>>(value)->toString();
     }
     if (std::holds_alternative<std::shared_ptr<LoxInstance>>(value)) {
-        return std::get<std::shared_ptr<LoxInstance>>(value)->toString();
+        return stringifyInstance(std::get<std::shared_ptr<LoxInstance>>(value), runMethods);
     }
     if (std::holds_alternative<std::shared_ptr<ArrayObject>>(value)) {
-        auto& elements = std::get<std::shared_ptr<ArrayObject>>(value)->elements;
+        auto array = std::get<std::shared_ptr<ArrayObject>>(value); // (kept: a toString() that runs for an element may change the array, even drop the last reference to it)
+        auto& elements = array->elements;
         std::string out = "[";
         for (size_t i = 0; i < elements.size(); i++) {
             if (i > 0) out += ", ";
-            out += stringifyValue(elements[i]);
+            const Value element = elements[i];
+            out += stringifyImpl(element, runMethods);
         }
         out += "]";
         return out;
     }
     if (std::holds_alternative<std::shared_ptr<MapObject>>(value)) {
-        auto& entries = std::get<std::shared_ptr<MapObject>>(value)->entries;
+        // A snapshot: a toString() that runs for a value may change the map.
+        const auto& liveEntries = std::get<std::shared_ptr<MapObject>>(value)->entries;
+        const std::vector<std::pair<MapKey, Value>> entries(liveEntries.begin(), liveEntries.end());
         std::string out = "{";
         bool first = true;
-        for (auto& [key, val] : entries) {
+        for (const auto& [key, val] : entries) {
             if (!first) out += ", ";
             first = false;
             // A string key is quoted, so {"1": x} and {1: x} look different; a number or boolean key prints bare.
-            out += (std::holds_alternative<std::string>(key.value) ? "\"" + std::get<std::string>(key.value) + "\"" : stringifyValue(keyToValue<Value>(key))) + ": " + stringifyValue(val);
+            out += (std::holds_alternative<std::string>(key.value) ? "\"" + std::get<std::string>(key.value) + "\"" : stringifyImpl(keyToValue<Value>(key), runMethods)) + ": " + stringifyImpl(val, runMethods);
         }
         out += "}";
         return out;
@@ -47,4 +63,5 @@ std::string stringifyValue(const Value& value) {
         return "<module>";
     }
     return std::get<std::string>(value);
+}
 }
