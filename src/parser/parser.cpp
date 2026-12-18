@@ -217,9 +217,10 @@ StmtPtr Parser::statement() {
 }
 
 StmtPtr Parser::printStatement() {
+    Token keyword = previous(); // the `print` that statement() just matched
     ExprPtr value = expression();
     consume(TokenType::SEMICOLON, "Expect ';' after value.");
-    return std::make_unique<PrintStmt>(std::move(value));
+    return std::make_unique<PrintStmt>(std::move(keyword), std::move(value));
 }
 
 StmtPtr Parser::ifStatement() {

@@ -58,8 +58,9 @@ struct ExpressionStmt : Stmt {
 
 // print expression;
 struct PrintStmt : Stmt {
+    Token keyword; // the `print`: the line a failing toString() is reported on
     ExprPtr expression;
-    explicit PrintStmt(ExprPtr expression) : expression(std::move(expression)) {}
+    PrintStmt(Token keyword, ExprPtr expression) : keyword(std::move(keyword)), expression(std::move(expression)) {}
     void accept(StmtVisitor& visitor) override { visitor.visitPrintStmt(*this); }
 };
 
