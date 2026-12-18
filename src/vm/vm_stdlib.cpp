@@ -29,7 +29,16 @@ static std::string functionLabel(const std::string& name) {
 }
 
 // `visiting` holds the arrays and maps currently being printed, so one that (directly or indirectly) contains itself prints "[...]" / "{...}" at the repeat instead of recursing until the stack overflows.
-static std::string stringifyImpl(const VMValue& value, std::vector<const void*>& visiting) {
+// `runMethods`: call a class's toString() method for an instance (toStringVMValue); `failed` is set when one fails (then `error` says what, or is empty if the VM already has the error pending) and the text is abandoned.
+struct StringifyState {
+    std::vector<const void*> visiting;
+    bool runMethods = false;
+    bool failed = false;
+    std::string error;
+};
+
+static std::string stringifyImpl(const VMValue& value, StringifyState& state) {
+    std::vector<const void*>& visiting = state.visiting;
     if (isVMNil(value)) return "nil";
     if (isVMBool(value)) return asVMBool(value) ? "true" : "false";
     if (isVMNumber(value)) {
@@ -42,6 +51,23 @@ static std::string stringifyImpl(const VMValue& value, std::vector<const void*>&
     if (isVMClass(value)) return "<class " + asVMClass(value)->name + ">";
     if (isVMInstance(value)) {
         auto instance = asVMInstance(value);
+        // A method named toString on the class (or inherited) is the instance's text. A getter of that name is not (it is a property), and neither is a field that holds a function.
+        VM* vm = VM::active();
+        auto method = state.runMethods && vm ? instance->klass->findMethod("toString") : nullptr;
+        if (method && !method->function->isGetter) {
+            VMValue text;
+            // (a method that needs arguments fails here with the usual "Expected 1 arguments but got 0.", on the line of the call being run)
+            if (!vm->callFunction(VMValue{std::make_shared<VMBoundMethod>(value, method)}, {}, text)) {
+                state.failed = true; // already reported
+                return "";
+            }
+            if (!isVMString(text)) {
+                state.failed = true;
+                state.error = "toString() must return a string.";
+                return "";
+            }
+            return asVMString(text);
+        }
         if (instance->klass->isSetClass()) {
             // a Set prints its elements, in the order values() gives them, the way an array prints its own: Set{1, 2, 3}
             std::string out = instance->klass->name + "{";
@@ -51,7 +77,7 @@ static std::string stringifyImpl(const VMValue& value, std::vector<const void*>&
                 for (const auto& entry : asVMMap(items->second)->entries) {
                     if (!first) out += ", ";
                     first = false;
-                    out += stringifyImpl(keyToValue<VMValue>(entry.first), visiting);
+                    out += stringifyImpl(keyToValue<VMValue>(entry.first), state);
                 }
             }
             return out + "}";
@@ -59,7 +85,8 @@ static std::string stringifyImpl(const VMValue& value, std::vector<const void*>&
         if (instance->klass->isErrorClass()) {
             // an Error object prints as "Name: message" (just "Name" when the message is empty)
             auto message = instance->fields.find("message");
-            std::string text = message == instance->fields.end() ? "" : stringifyImpl(message->second, visiting);
+            std::string text = message == instance->fields.end() ? "" : stringifyImpl(message->second, state);
+            if (state.failed) return "";
             return text.empty() ? instance->klass->name : instance->klass->name + ": " + text;
         }
         return "<instance of " + instance->klass->name + ">";
@@ -74,7 +101,9 @@ static std::string stringifyImpl(const VMValue& value, std::vector<const void*>&
         std::string out = "[";
         for (size_t i = 0; i < array->elements.size(); i++) {
             if (i > 0) out += ", ";
-            out += stringifyImpl(array->elements[i], visiting);
+            const VMValue element = array->elements[i]; // (a copy: a toString() that runs for it may change the array)
+            out += stringifyImpl(element, state);
+            if (state.failed) return ""; // a toString() failed: stop, so no later element runs one more with an error pending
         }
         out += "]";
         visiting.pop_back();
@@ -85,13 +114,16 @@ static std::string stringifyImpl(const VMValue& value, std::vector<const void*>&
         if (std::find(visiting.begin(), visiting.end(), map.get()) != visiting.end()) return "{...}";
         visiting.push_back(map.get());
         // Like the tree-walker: keys are quoted, values print like top-level values, and entries come out in key-sorted order.
+        // (A snapshot: a toString() that runs for a value may change the map.)
+        const std::vector<std::pair<MapKey, VMValue>> entries(map->entries.begin(), map->entries.end());
         std::string out = "{";
         bool first = true;
-        for (const auto& entry : map->entries) {
+        for (const auto& entry : entries) {
             if (!first) out += ", ";
             first = false;
             // A string key is quoted, so {"1": x} and {1: x} look different; a number or boolean key prints bare.
-            out += (std::holds_alternative<std::string>(entry.first.value) ? "\"" + std::get<std::string>(entry.first.value) + "\"" : stringifyImpl(keyToValue<VMValue>(entry.first), visiting)) + ": " + stringifyImpl(entry.second, visiting);
+            out += (std::holds_alternative<std::string>(entry.first.value) ? "\"" + std::get<std::string>(entry.first.value) + "\"" : stringifyImpl(keyToValue<VMValue>(entry.first), state)) + ": " + stringifyImpl(entry.second, state);
+            if (state.failed) return "";
         }
         out += "}";
         visiting.pop_back();
@@ -101,8 +133,20 @@ static std::string stringifyImpl(const VMValue& value, std::vector<const void*>&
 }
 
 std::string stringifyVMValue(const VMValue& value) {
-    std::vector<const void*> visiting;
-    return stringifyImpl(value, visiting);
+    StringifyState state; // runMethods is false: nothing a user wrote is called
+    return stringifyImpl(value, state);
+}
+
+bool toStringVMValue(const VMValue& value, std::string& out, std::string& error) {
+    StringifyState state;
+    state.runMethods = true;
+    std::string text = stringifyImpl(value, state);
+    if (state.failed) {
+        error = state.error;
+        return false;
+    }
+    out = std::move(text);
+    return true;
 }
 
 // helpers
@@ -255,8 +299,10 @@ static void registerString(Globals& globals) {
         return true;
     });
 
-    define(globals, "str", 1, [](std::vector<VMValue>& args, VMValue& result, std::string&) {
-        result = stringifyVMValue(args[0]);
+    define(globals, "str", 1, [](std::vector<VMValue>& args, VMValue& result, std::string& error) {
+        std::string text;
+        if (!toStringVMValue(args[0], text, error)) return false; // (a toString() that failed: the error is pending, or `error` says it)
+        result = std::move(text);
         return true;
     });
     globals["$str"] = globals["str"]; // what "${...}" in a string calls (see Lexer::string_): a name no program can type, so it cannot be shadowed
@@ -427,7 +473,10 @@ static void registerString(Globals& globals) {
         std::string out;
         for (size_t i = 0; i < array->elements.size(); i++) {
             if (i > 0) out += delim;
-            out += stringifyVMValue(array->elements[i]);
+            std::string text;
+            const VMValue element = array->elements[i]; // (a copy: a toString() that runs for it may change the array)
+            if (!toStringVMValue(element, text, error)) return false;
+            out += text;
         }
         result = std::move(out);
         return true;

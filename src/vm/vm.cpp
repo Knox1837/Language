@@ -18,6 +18,7 @@
 #include <iostream>
 #include <sstream>
 #include "../util/call_limit.h"
+#include "../util/stack_guard.h"
 
 VM::VM() {
     mainModule = std::make_shared<VMModule>();
@@ -264,12 +265,26 @@ bool VM::unwindToHandler(size_t baseFrames) {
 }
 
 void VM::reportUncaughtError() {
-    std::string text = isVMString(pendingValue) ? asVMString(pendingValue) : stringifyVMValue(pendingValue);
-    std::cerr << "[line " << pendingLine << "] Runtime error: " << text << "\n";
+    // Everything the report needs is read first: describing a thrown instance may run its toString() method, which uses the frames and the pending-error fields.
+    const int line = pendingLine;
     // The trace is printed only when the error happened inside a function or an import (frame 0 is the script): for one at the top level it would only repeat the line above.
+    std::vector<std::string> traceLines;
     if (hasPendingTrace ? pendingTraceLines.size() > 1 : frames.size() > 1) {
-        for (const std::string& line : hasPendingTrace ? pendingTraceLines : formatTrace(currentTrace())) std::cerr << "  " << line << "\n";
+        traceLines = hasPendingTrace ? pendingTraceLines : formatTrace(currentTrace());
     }
+    const VMValue thrown = pendingValue;
+    std::string text = isVMString(thrown) ? asVMString(thrown) : stringifyVMValue(thrown);
+    if (isVMInstance(thrown)) {
+        // A thrown instance prints through its toString(), if its class has one. That is user code running with the error set aside: if it fails as well, the plain text stands.
+        errorPending = false;
+        pendingValue = VMValue{};
+        std::string described, problem;
+        if (toStringVMValue(thrown, described, problem)) text = described;
+        errorPending = false; // (an error of its own is dropped)
+        pendingValue = VMValue{};
+    }
+    std::cerr << "[line " << line << "] Runtime error: " << text << "\n";
+    for (const std::string& traceLine : traceLines) std::cerr << "  " << traceLine << "\n";
 
     // Abandon the whole program, so a subsequent REPL line (if any) starts clean rather than resuming mid-call; the same as the tree-walker's interpret() catching the error at the top level.
     pendingValue = VMValue{};
@@ -343,6 +358,11 @@ bool VM::callValue(const VMValue& callee, int argCount) {
 }
 
 bool VM::callFunction(const VMValue& callee, const std::vector<VMValue>& args, VMValue& result) {
+    // Every call from a native (sort, map, str() of an instance with a toString(), ...) nests another run() on the C++ stack. The language's call depth limit normally stops a runaway recursion first, but how many of these fit depends on the platform and the build, so check the stack itself, as the tree-walker does.
+    if (nativeStackNearlyExhausted()) {
+        runtimeError("Stack overflow: out of stack space after " + std::to_string(frames.size() - 1) + " nested calls.");
+        return false;
+    }
     const size_t baseFrames = frames.size();
     // Set the call up exactly as OP_CALL would find it: the callee, then its arguments, on top of the stack.
     push(callee);
@@ -547,7 +567,12 @@ InterpretResult VM::runLoop(size_t baseFrames) {
             }
             case OpCode::OP_PRINT: {
                 VMValue value = pop();
-                std::cout << stringifyVMValue(value) << "\n";
+                std::string text, problem;
+                if (!toStringVMValue(value, text, problem)) { // a toString() method failed
+                    if (!errorPending) runtimeError(problem); // (its own error is pending already; "must return a string" is not yet raised)
+                    return InterpretResult::RUNTIME_ERROR;
+                }
+                std::cout << text << "\n";
                 break;
             }
             case OpCode::OP_POP: {
