@@ -743,6 +743,37 @@ print c.diameter;     // 20: computed again
   name follows it, so a method called `get(key) { }` and a variable called `get` keep
   working.
 
+## toString
+
+A class can say how its instances print by defining a method named `toString`:
+
+```
+class Point {
+    init(x, y) { this.x = x; this.y = y; }
+    toString() { return "(${this.x}, ${this.y})"; }
+}
+var p = Point(1, 2);
+print p;                    // (1, 2)
+print "p = ${p}";           // p = (1, 2)
+print [p, Point(3, 4)];     // [(1, 2), (3, 4)]
+```
+
+- **Where it is used:** `print`, `str(x)`, `"${x}"`, `join`, and an instance inside an array or
+  a map. It is also what an uncaught `throw instance;` prints after `Runtime error: `.
+- **It is an ordinary method:** no parameters (one that needs arguments is
+  `Expected 1 arguments but got 0.`), inherited by subclasses, overridable, and
+  `super.toString()` works when a parent class defines one. `p.toString()` calls it directly.
+- **It must return a string:** anything else is the runtime error `toString() must return a
+  string.` (kind `"type"`, a `TypeError`), reported on the line of the `print` or call that
+  needed the text. An error raised inside it comes out of that `print`/`str` and can be caught.
+- **Not a protocol:** a getter named `toString`, a field holding a function, and a static method
+  named `toString` are ignored. `+` does not call it (`"a" + p` is still an error); use `"a${p}"`.
+- **Built-in defaults stay:** a class without `toString` prints `<instance of Name>`; `Error`
+  objects print `Name: message` and sets `Set{...}`. A subclass of `Error` or `Set` may define
+  its own `toString`, which wins (those built-in classes have no `toString` to call with `super`).
+- **Uncaught:** if `toString` itself fails while an uncaught thrown instance is being
+  reported, the plain text (`Name: message`) is printed instead.
+
 ## Static methods
 
 A method marked `static` belongs to the class itself: you call it on the class,

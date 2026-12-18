@@ -2018,7 +2018,7 @@ Four small built-ins. `type()` already gives a value's type name, so no `typeof`
   again from the hidden locals, with its first trace. `OP_CATCH_MATCH` is emitted with the line of the `catch` keyword so
   `A catch type must be a class.` has the tree-walker's line.
 - **Kinds.** `A catch type must be` is `"type"` in `error_kind.h`.
-- **Not done.** Several classes in one clause, `line`/`trace` fields on error objects, a general `toString` protocol (error
+- **Not done.** Several classes in one clause, `line`/`trace` fields on error objects, a general `toString` protocol [done later, see "toString protocol"] (error
   objects are special-cased in both stringify functions), `assert` failures as `Error` objects (still `"user"` strings).
 
 
@@ -2090,5 +2090,29 @@ Four small built-ins. `type()` already gives a value's type name, so no `typeof`
   class (like `isErrorBase`) makes `LoxInstance::toString` / the VM's `stringifyImpl` print `Name{a, b}` from `items`.
   Imports share the importer's classes exactly as they share the error classes (the loop over `kPreludeClassNames`).
 - **Known limits.** A set is not iterable (`for (x in set.values())`), `==` compares identity (`equals()` compares contents),
-  there is no `toString` hook for user classes (the printing is special-cased), and the error for an unusable element is the map's
+  there is no `toString` method on `Set` itself (see "toString protocol" for user classes), and the error for an unusable element is the map's
   (`Map keys must be strings, numbers or booleans.`). Startup grew by well under a millisecond for the extra prelude class.
+
+
+## toString protocol
+
+- **Rule.** An instance prints as what its class's `toString()` method returns (found with `findMethod`, so inherited; getters and
+  fields are ignored). A class without one keeps the built-in text: `Set{...}`, `Name: message` for `Error`s, `<instance of Name>`.
+  The `isErrorBase` / `isSetBase` special cases stay as the *defaults*; a user `toString` is tried first. (Moving them into the prelude
+  needs a way to read an instance's class name from mylang, so it was left out.)
+- **Tree-walker.** `stringifyValue` is a free function, so it finds an interpreter through `Interpreter::active()` (set by RAII in
+  `run()` and `interpret()`; any interpreter will do, a function runs in its own closure's scope). `LoxInstance::toString()` binds
+  and calls the method; `defaultString(runMethods)` is the old built-in text. `stringifyValuePlain` never runs user code: it builds
+  the message stored in a `RuntimeError` by `makeThrownError`, which call sites re-make on the way out (a user call there would run
+  once per level). `Interpreter::interpret` prints a thrown instance through the full conversion after copying the error out of its
+  `catch` (the MSVC rule), falling back to the plain text if that fails. `PrintStmt` now has the `print` token: errors raised by
+  the protocol have line 0 (like a native's) and the call site gives them its line; `print` does it itself, and sets `CallLineScope`
+  so a trace line for `toString` names the `print`. Header change: rebuild everything.
+- **VM.** `toStringVMValue(value, out, error)` runs the method with `VM::callFunction` on a `VMBoundMethod`; false means an error is
+  pending (`error` empty) or `error` holds a message for the caller to raise. `OP_PRINT`, `str`/`$str` and `join` use it;
+  `stringifyVMValue` stays plain. `reportUncaughtError` reads the line, trace and value first, sets the error aside, runs
+  `toString`, drops any error of its own. Arrays and maps are copied/snapshotted while printing, since the method may change them.
+- **Stack.** Each `toString` called from a native nests another `run()` on the C++ stack, so `callFunction` now checks
+  `nativeStackNearlyExhausted()` (the tree-walker's guard) and fails with `Stack overflow: out of stack space ...`. The call depth
+  limit still normally fires first (both engines: `LimitError`).
+- Tests: `tostring`, `tostring_errors`, `err_tostring_not_string`, `err_tostring_in_function`, `err_throw_tostring`.
