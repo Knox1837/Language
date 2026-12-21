@@ -18,7 +18,7 @@ public:
     // Throws RuntimeError if neither a field nor a method with that name exists.
     Value get(const Token& name, Interpreter& interpreter);
 
-    // obj.name = value - always writes/creates a field on the instance
+    // obj.name: value - always writes/creates a field on the instance
     // itself (this language has no fixed field list - fields are created on first assignment, same as Python's self.x = ... in __init__).
     // Throws RuntimeError if the class has a getter of that name (a getter can't be assigned).
     void set(const Token& name, const Value& value);
@@ -30,6 +30,9 @@ public:
     // The text of this instance (print, str(), interpolation, join, and inside arrays and maps): what its class's toString() method returns, called with no arguments; or, for a class without one, defaultString().
     // Throws a RuntimeError with line 0 (the call site gives it a line, like a native's) if toString() needs arguments or does not return a string; an error raised inside it travels on as usual. Without an active Interpreter (nothing is running) the method is not called.
     std::string toString();
+
+    // True if the class has a toString() method that toString() would call (not a getter). `string + instance` uses this to decide whether the instance can be joined to a string.
+    bool hasToString() const;
 
     // The built-in text: "Set{1, 2}" for a Set, "Name: message" (just "Name" when the message is empty) for an instance of a class that descends from Error, else "<instance of Name>". With runMethods false, nothing a user wrote is called (a message that is itself an instance prints plain).
     std::string defaultString(bool runMethods = true) const;

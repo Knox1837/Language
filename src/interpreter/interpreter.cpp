@@ -220,6 +220,13 @@ Value Interpreter::applyArithmeticOp(TokenType op, const Token& opToken, const V
             if (std::holds_alternative<std::string>(left) && std::holds_alternative<std::string>(right)) {
                 return std::get<std::string>(left) + std::get<std::string>(right);
             }
+            // string + instance (or instance + string) joins the instance's toString() text; an instance without one, or two instances, is still an error
+            if (std::holds_alternative<std::string>(left) && hasToStringInstance(right)) {
+                return std::get<std::string>(left) + instanceText(opToken, right);
+            }
+            if (hasToStringInstance(left) && std::holds_alternative<std::string>(right)) {
+                return instanceText(opToken, left) + std::get<std::string>(right);
+            }
             throw RuntimeError(opToken, "Operands must be two numbers or two strings.");
         default:
             throw RuntimeError(opToken, "Not a valid arithmetic operator."); // unreachable in practice
@@ -977,6 +984,27 @@ void Interpreter::visitCompoundIndexSetExpr(CompoundIndexSet& expr) {
 }
 
 // helpers
+
+bool Interpreter::hasToStringInstance(const Value& value) {
+    return std::holds_alternative<std::shared_ptr<LoxInstance>>(value) && std::get<std::shared_ptr<LoxInstance>>(value)->hasToString();
+}
+
+// The text of an instance for `+`. An error the protocol raises with line 0 (toString() needing arguments or not returning a string) gets the line of the operator.
+std::string Interpreter::instanceText(const Token& op, const Value& instance) {
+    CallLineScope callLine(op.line);
+    std::string text;
+    std::optional<RuntimeError> failure; // the catch block only copies the error, see visitPrintStmt
+    try {
+        text = stringifyValue(instance);
+    } catch (const RuntimeError& error) {
+        failure = error;
+    }
+    if (failure) {
+        if (failure->token.line == 0) throw RuntimeError(op, failure->what());
+        throw *failure;
+    }
+    return text;
+}
 
 void Interpreter::checkNumberOperand(const Token& op, const Value& operand) {
     if (std::holds_alternative<double>(operand)) return;

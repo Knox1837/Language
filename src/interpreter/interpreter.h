@@ -107,6 +107,8 @@ private:
     void execute(Stmt& stmt);     // helper: run accept() for a statement
 
     // Type-checking helpers used by binary/unary operators
+    static bool hasToStringInstance(const Value& value);
+    static std::string instanceText(const Token& op, const Value& instance);
     static void checkNumberOperand(const Token& op, const Value& operand);
     static void checkNumberOperands(const Token& op, const Value& left, const Value& right);
     static void checkOrderedOperands(const Token& op, const Value& left, const Value& right);

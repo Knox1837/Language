@@ -58,6 +58,11 @@ std::string LoxInstance::toString() {
     return defaultString(true);
 }
 
+bool LoxInstance::hasToString() const {
+    auto method = klass->findMethod("toString");
+    return method && !method->isGetter();
+}
+
 std::string LoxInstance::defaultString(bool runMethods) const {
     if (klass->isSetClass()) {
         // a Set prints its elements, in the order values() gives them, the way an array prints its own: Set{1, 2, 3}
