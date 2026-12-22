@@ -767,7 +767,10 @@ print [p, Point(3, 4)];     // [(1, 2), (3, 4)]
   string.` (kind `"type"`, a `TypeError`), reported on the line of the `print` or call that
   needed the text. An error raised inside it comes out of that `print`/`str` and can be caught.
 - **Not a protocol:** a getter named `toString`, a field holding a function, and a static method
-  named `toString` are ignored. `+` does not call it (`"a" + p` is still an error); use `"a${p}"`.
+  named `toString` are ignored.
+- **`+`:** a string plus an instance that has a `toString` (either order) joins its text:
+  `"p = " + p`, `p + "!"`, `s += p`. Two instances, a number plus an instance, or an instance
+  without a `toString` is still `Operands must be two numbers or two strings.`
 - **Built-in defaults stay:** a class without `toString` prints `<instance of Name>`; `Error`
   objects print `Name: message` and sets `Set{...}`. A subclass of `Error` or `Set` may define
   its own `toString`, which wins (those built-in classes have no `toString` to call with `super`).

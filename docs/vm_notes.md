@@ -2116,3 +2116,6 @@ Four small built-ins. `type()` already gives a value's type name, so no `typeof`
   `nativeStackNearlyExhausted()` (the tree-walker's guard) and fails with `Stack overflow: out of stack space ...`. The call depth
   limit still normally fires first (both engines: `LimitError`).
 - Tests: `tostring`, `tostring_errors`, `err_tostring_not_string`, `err_tostring_in_function`, `err_throw_tostring`.
+- **`+`.** `string + instance` (either order, also `+=`) joins the instance's `toString()` text when the class has one
+  (`LoxInstance::hasToString` / `hasToStringMethod`); the tree-walker's `applyArithmeticOp` and the VM's `OP_ADD` both do it, and
+  an error from the method gets the operator's line. Everything else keeps the old error. Test: `tostring_plus`.
