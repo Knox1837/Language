@@ -137,6 +137,12 @@ std::string stringifyVMValue(const VMValue& value) {
     return stringifyImpl(value, state);
 }
 
+bool hasToStringMethod(const VMValue& value) {
+    if (!isVMInstance(value)) return false;
+    auto method = asVMInstance(value)->klass->findMethod("toString");
+    return method && !method->function->isGetter;
+}
+
 bool toStringVMValue(const VMValue& value, std::string& out, std::string& error) {
     StringifyState state;
     state.runMethods = true;

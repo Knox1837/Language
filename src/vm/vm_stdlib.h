@@ -8,6 +8,9 @@
 // This one never runs user code: an instance prints as its built-in form (Set{...}, Name: message, <instance of Name>) even if its class has a toString() method.
 std::string stringifyVMValue(const VMValue& value);
 
+// True if `value` is an instance whose class has a toString() method that toStringVMValue would call (not a getter). `string + instance` uses it.
+bool hasToStringMethod(const VMValue& value);
+
 // The conversion print, str(), join() and string interpolation use: like stringifyVMValue(), but an instance whose class has a toString() method (on its own or inside an array or map) is converted by calling it, which runs user code.
 // Returns false if that failed. Then `error` is either empty (the failure inside the method was already reported: the VM has an error pending, the caller just fails too) or a message the caller must still raise ("toString() must return a string.").
 // Only valid while the VM runs (a native, or an instruction of the loop).

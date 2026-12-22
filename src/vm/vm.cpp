@@ -474,6 +474,15 @@ InterpretResult VM::runLoop(size_t baseFrames) {
                     push(asVMNumber(a) + asVMNumber(b));
                 } else if (isVMString(a) && isVMString(b)) {
                     push(asVMString(a) + asVMString(b));
+                } else if ((isVMString(a) && hasToStringMethod(b)) || (hasToStringMethod(a) && isVMString(b))) {
+                    // string + instance (or instance + string) joins the instance's toString() text, like the tree-walker
+                    std::string left, right, problem;
+                    if (!(isVMString(a) ? (left = asVMString(a), true) : toStringVMValue(a, left, problem)) ||
+                        !(isVMString(b) ? (right = asVMString(b), true) : toStringVMValue(b, right, problem))) {
+                        if (!errorPending) runtimeError(problem);
+                        return InterpretResult::RUNTIME_ERROR;
+                    }
+                    push(left + right);
                 } else {
                     runtimeError("Operands must be two numbers or two strings.");
                     return InterpretResult::RUNTIME_ERROR;
