@@ -581,8 +581,7 @@ after every other number, which keeps the ordering valid for
 
 **Printing.** `[1, 2, 3]`, with strings WITHOUT quotes (`[a, b]`),
 matching the tree-walker. An array that contains itself prints `[...]`
-at the repeat instead of recursing forever (the tree-walker overflows
-its stack on that).
+at the repeat instead of recursing forever (the tree-walker does the same).
 
 ## Design note: maps
 
@@ -1482,8 +1481,7 @@ the tests compare them line by line. What still differs:
   empty class in the VM (the class is defined before the superclass is
   checked); the tree-walker leaves it undefined.
 - **Where the tree-walker crashes or has undefined behavior,** the VM
-  behaves: a container that holds itself prints `[...]` or `{...}`;
-  NaN, infinite or enormous array indexes and slice bounds are range
+  behaves: NaN, infinite or enormous array indexes and slice bounds are range
   errors; `sort` checks the whole array first, so a failed sort leaves
   it untouched, and puts NaN last.
 - **A syntax error in an imported file** is reported by the compiler (the
