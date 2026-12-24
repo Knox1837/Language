@@ -35,6 +35,7 @@
 // primary     -> NUMBER | STRING | "true" | "false" | "nil" | "this" | "(" expression ")" | IDENTIFIER
 
 #include "parser.h"
+#include <unordered_set>
 #include <iostream>
 #include <unordered_map>
 
@@ -95,40 +96,79 @@ StmtPtr Parser::classDeclaration() {
     DepthGuard notStatic(staticDepth, 0); // a class declared inside a static method has ordinary methods of its own
     std::vector<std::unique_ptr<FunctionStmt>> methods;
     std::vector<std::unique_ptr<FunctionStmt>> staticMethods;
+    std::vector<std::unique_ptr<FunctionStmt>> setters;
+    std::vector<StaticFieldDecl> staticFields;
     std::unordered_map<std::string, bool> instanceNames; // every method and getter name declared so far in this body -> is it a getter? A name can't be both
-    // `get` is only a keyword here, and only when a name follows it: `get(key) { }` is still an ordinary method called get.
+    std::unordered_set<std::string> setterNames; // a setter may share a name with a getter, not with a method
+    std::unordered_set<std::string> staticMethodNames;
+    std::unordered_set<std::string> staticFieldNames;
+    // `get` and `set` are only keywords here, and only when a name follows them: `get(key) { }` and `set(key, v) { }` are still ordinary methods.
     auto atGetter = [&]() { return check(TokenType::IDENTIFIER) && peek().lexeme == "get" && checkAhead(1, TokenType::IDENTIFIER); };
+    auto atSetter = [&]() { return check(TokenType::IDENTIFIER) && peek().lexeme == "set" && checkAhead(1, TokenType::IDENTIFIER); };
+    // after `static`: `name = ...;` or `name;` is a field, `name(` a method
+    auto atStaticField = [&]() { return check(TokenType::IDENTIFIER) && (checkAhead(1, TokenType::EQUAL) || checkAhead(1, TokenType::SEMICOLON)); };
     while (!check(TokenType::RIGHT_BRACE) && !isAtEnd()) {
         if (match({TokenType::STATIC})) {
             DepthGuard inStatic(staticDepth, 1);
+            if (atStaticField()) {
+                Token fieldName = consume(TokenType::IDENTIFIER, "Expect static field name.");
+                ExprPtr initializer = nullptr;
+                if (match({TokenType::EQUAL})) initializer = expression();
+                consume(TokenType::SEMICOLON, "Expect ';' after static field.");
+                if (!staticFieldNames.insert(fieldName.lexeme).second) error(fieldName, "Duplicate static field '" + fieldName.lexeme + "'."); // reported, not thrown
+                staticFields.push_back(StaticFieldDecl{std::move(fieldName), std::move(initializer)});
+                continue;
+            }
             if (atGetter()) {
                 error(peek(), "A getter can't be static."); // reported, not thrown; the rest is parsed as a static method
                 advance(); // the `get`
+            } else if (atSetter()) {
+                error(peek(), "A setter can't be static.");
+                advance(); // the `set`
             }
             auto method = functionBody("method");
             if (method->name.lexeme == "init") error(method->name, "A static method can't be named 'init'."); // reported, not thrown
+            staticMethodNames.insert(method->name.lexeme);
             staticMethods.push_back(std::move(method));
         } else {
             bool getter = atGetter();
-            if (getter) advance(); // the `get`
-            auto method = functionBody(getter ? "getter" : "method");
+            bool setter = !getter && atSetter();
+            if (getter || setter) advance(); // the `get` / `set`
+            auto method = functionBody(getter ? "getter" : setter ? "setter" : "method");
             if (getter) {
                 method->isGetter = true;
                 if (!method->params.empty()) error(method->name, "A getter can't have parameters.");
                 if (method->name.lexeme == "init") error(method->name, "A getter can't be named 'init'.");
+            }
+            if (setter) {
+                method->isSetter = true;
+                if (method->params.size() != 1 || method->hasRest || method->defaults[0]) error(method->name, "A setter must have exactly one parameter.");
+                if (method->name.lexeme == "init") error(method->name, "A setter can't be named 'init'.");
+                auto seen = instanceNames.find(method->name.lexeme);
+                if (seen != instanceNames.end() && !seen->second) error(method->name, "A class can't have both a setter and a method named '" + method->name.lexeme + "'.");
+                setterNames.insert(method->name.lexeme);
+                setters.push_back(std::move(method)); // repeating a setter is allowed (the later one wins), like a method
+                continue;
             }
             auto seen = instanceNames.find(method->name.lexeme);
             if (seen != instanceNames.end() && seen->second != getter) {
                 // repeating a name within one kind is allowed (the later one wins); a getter and a method sharing a name is not
                 error(method->name, "A class can't have both a getter and a method named '" + method->name.lexeme + "'.");
             }
+            if (!getter && setterNames.count(method->name.lexeme)) error(method->name, "A class can't have both a setter and a method named '" + method->name.lexeme + "'.");
             instanceNames[method->name.lexeme] = getter;
             methods.push_back(std::move(method));
         }
     }
+    for (const StaticFieldDecl& field : staticFields) {
+        if (staticMethodNames.count(field.name.lexeme)) error(field.name, "A class can't have both a static field and a static method named '" + field.name.lexeme + "'.");
+    }
 
     consume(TokenType::RIGHT_BRACE, "Expect '}' after class body.");
-    return std::make_unique<ClassStmt>(std::move(name), std::move(superclass), std::move(methods), std::move(staticMethods));
+    auto classStmt = std::make_unique<ClassStmt>(std::move(name), std::move(superclass), std::move(methods), std::move(staticMethods));
+    classStmt->setters = std::move(setters);
+    classStmt->staticFields = std::move(staticFields);
+    return classStmt;
 }
 
 std::unique_ptr<FunctionStmt> Parser::functionBody(const std::string& kind) {
@@ -204,6 +244,7 @@ StmtPtr Parser::statement() {
     if (match({TokenType::IF})) return ifStatement();
     if (match({TokenType::SWITCH})) return switchStatement();
     if (match({TokenType::WHILE})) return whileStatement();
+    if (match({TokenType::DO})) return doWhileStatement();
     if (match({TokenType::FOR})) return forStatement();
     if (match({TokenType::RETURN})) return returnStatement();
     if (match({TokenType::BREAK})) return breakStatement();
@@ -283,6 +324,22 @@ StmtPtr Parser::whileStatement() {
         body = statement();
     }
     return std::make_unique<WhileStmt>(std::move(condition), std::move(body));
+}
+
+StmtPtr Parser::doWhileStatement() {
+    StmtPtr body;
+    {
+        DepthGuard inLoop(loopDepth, loopDepth + 1);
+        body = statement();
+    }
+    consume(TokenType::WHILE, "Expect 'while' after the body of a do-while loop.");
+    consume(TokenType::LEFT_PAREN, "Expect '(' after 'while'.");
+    ExprPtr condition = expression();
+    consume(TokenType::RIGHT_PAREN, "Expect ')' after while condition.");
+    consume(TokenType::SEMICOLON, "Expect ';' after do-while condition.");
+    auto loop = std::make_unique<WhileStmt>(std::move(condition), std::move(body));
+    loop->runBodyFirst = true;
+    return loop;
 }
 
 StmtPtr Parser::forStatement() {
@@ -827,6 +884,7 @@ void Parser::synchronize() {
         switch (peek().type) {
             case TokenType::IF:
             case TokenType::WHILE:
+            case TokenType::DO:
             case TokenType::FOR:
             case TokenType::PRINT:
             case TokenType::VAR:

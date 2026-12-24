@@ -179,7 +179,7 @@ void ASTPrinter::visitIfStmt(IfStmt& stmt) {
 
 void ASTPrinter::visitWhileStmt(WhileStmt& stmt) {
     std::ostringstream out;
-    out << "(while " << print(*stmt.condition);
+    out << (stmt.runBodyFirst ? "(do-while " : "(while ") << print(*stmt.condition);
     stmt.body->accept(*this);
     out << " " << result;
     if (stmt.increment) out << " (increment " << print(*stmt.increment) << ")";
@@ -273,6 +273,12 @@ void ASTPrinter::visitClassStmt(ClassStmt& stmt) {
     }
     for (auto& method : stmt.staticMethods) {
         out << "(static " << method->name.lexeme << ") ";
+    }
+    for (auto& method : stmt.setters) {
+        out << "(setter " << method->name.lexeme << ") ";
+    }
+    for (auto& field : stmt.staticFields) {
+        out << "(static-field " << field.name.lexeme << ") ";
     }
     out << ")";
     result = out.str();

@@ -9,7 +9,7 @@ const std::unordered_map<std::string, TokenType> Lexer::keywords = {
     {"if", TokenType::IF}, {"else", TokenType::ELSE},
     {"true", TokenType::TRUE}, {"false", TokenType::FALSE},
     {"nil", TokenType::NIL}, {"for", TokenType::FOR},
-    {"while", TokenType::WHILE}, {"def", TokenType::DEF},
+    {"while", TokenType::WHILE}, {"do", TokenType::DO}, {"def", TokenType::DEF},
     {"break", TokenType::BREAK}, {"continue", TokenType::CONTINUE},
     {"return", TokenType::RETURN}, {"var", TokenType::VAR},
     {"print", TokenType::PRINT}, {"class", TokenType::CLASS}, {"this", TokenType::THIS},
@@ -129,7 +129,7 @@ void Lexer::scanToken() {
         default:
             if (isDigit(c)) {
                 number();
-            } else if (isAlpha(c)) {
+            } else if (isAlpha(c) || (c == '$' && internalNames && isAlpha(peek()))) {
                 identifier();
             } else {
                 std::cerr << "[line " << line << "] Unexpected character: " << c << "\n";

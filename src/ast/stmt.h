@@ -97,6 +97,7 @@ struct WhileStmt : Stmt {
     ExprPtr condition;
     StmtPtr body;
     ExprPtr increment; // nullptr for a plain while loop
+    bool runBodyFirst = false; // `do body while (condition);`: the body runs once before the first condition check (never together with an increment)
     WhileStmt(ExprPtr condition, StmtPtr body, ExprPtr increment = nullptr)
         : condition(std::move(condition)), body(std::move(body)), increment(std::move(increment)) {}
     void accept(StmtVisitor& visitor) override { visitor.visitWhileStmt(*this); }
@@ -111,6 +112,7 @@ struct FunctionStmt : Stmt {
     std::vector<ExprPtr> defaults;
     bool hasRest;
     std::vector<StmtPtr> body;
+    bool isSetter = false; // a class's `set name(value) { }`: exactly one parameter; `obj.name = v` runs the body with v (set by the parser)
     bool isGetter = false; // a class's `get name() { }`: no parameters; obj.name runs the body and evaluates to its return value (set by the parser)
     FunctionStmt(Token name, std::vector<Token> params, std::vector<ExprPtr> defaults, bool hasRest, std::vector<StmtPtr> body)
         : name(std::move(name)), params(std::move(params)), defaults(std::move(defaults)), hasRest(hasRest), body(std::move(body)) {}
@@ -141,12 +143,20 @@ struct ReturnStmt : Stmt {
     void accept(StmtVisitor& visitor) override { visitor.visitReturnStmt(*this); }
 };
 
+// `static name = expression;` (or `static name;`, which starts as nil) in a class body: a variable that belongs to the class itself, read and assigned as Name.name
+struct StaticFieldDecl {
+    Token name;
+    ExprPtr initializer; // nullptr for `static name;`
+};
+
 // class Name { method1(...) {...} method2(...) {...} }
 struct ClassStmt : Stmt {
     Token name;
     ExprPtr superclass; // nullptr if no "< Superclass" clause; always a Variable expr, resolved at runtime
     std::vector<std::unique_ptr<FunctionStmt>> methods;
     std::vector<std::unique_ptr<FunctionStmt>> staticMethods; // `static name(...) { }`: called on the class itself (Name.method()), with no `this`
+    std::vector<std::unique_ptr<FunctionStmt>> setters; // `set name(value) { }`: run by `obj.name = value` (set by the parser after construction)
+    std::vector<StaticFieldDecl> staticFields; // in source order; their initializers run after the class is built, see Interpreter::visitClassStmt (set by the parser after construction)
     ClassStmt(Token name, ExprPtr superclass, std::vector<std::unique_ptr<FunctionStmt>> methods,
               std::vector<std::unique_ptr<FunctionStmt>> staticMethods)
         : name(std::move(name)), superclass(std::move(superclass)), methods(std::move(methods)), staticMethods(std::move(staticMethods)) {}

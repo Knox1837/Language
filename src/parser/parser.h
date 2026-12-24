@@ -42,6 +42,7 @@ private:
     StmtPtr ifStatement();      // "if" "(" expression ")" statement ("else" statement)?
     StmtPtr switchStatement();
     StmtPtr whileStatement();   // "while" "(" expression ")" statement
+    StmtPtr doWhileStatement(); // "do" statement "while" "(" expression ")" ";"  (`do` already consumed)
     StmtPtr forStatement();     // "for" "(" (varDecl|exprStmt|";") expression? ";" expression? ")" statement -- desugars to a whileStmt
     StmtPtr returnStatement();  // "return" expression? ";"
     StmtPtr tryStatement();     // "try" block ( "catch" "(" IDENTIFIER ( ":" expression )? ( "," IDENTIFIER )? ")" block )* ( "finally" block )?
