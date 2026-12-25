@@ -15,7 +15,7 @@ namespace {
 std::string stringifyImpl(const Value& value, bool runMethods, std::vector<const void*>& visiting);
 
 std::string stringifyInstance(const std::shared_ptr<LoxInstance>& instance, bool runMethods) {
-    return runMethods ? instance->toString() : instance->defaultString(false);
+    return runMethods ? instance->toString() : instance->defaultString();
 }
 }
 

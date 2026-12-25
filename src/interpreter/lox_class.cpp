@@ -14,6 +14,20 @@ std::shared_ptr<UserFunction> LoxClass::findStaticMethod(const std::string& meth
     return nullptr;
 }
 
+std::shared_ptr<UserFunction> LoxClass::findSetter(const std::string& setterName) {
+    auto it = setters.find(setterName);
+    if (it != setters.end()) return it->second;
+    if (superclass) return superclass->findSetter(setterName);
+    return nullptr;
+}
+
+LoxClass* LoxClass::findStaticFieldOwner(const std::string& fieldName) {
+    for (LoxClass* klass = this; klass != nullptr; klass = klass->superclass.get()) {
+        if (klass->staticFields.count(fieldName)) return klass;
+    }
+    return nullptr;
+}
+
 std::shared_ptr<UserFunction> LoxClass::findMethod(const std::string& methodName) {
     auto it = methods.find(methodName);
     if (it != methods.end()) return it->second;
@@ -28,20 +42,6 @@ std::shared_ptr<UserFunction> LoxClass::findMethod(const std::string& methodName
 bool LoxClass::isSubclassOf(const LoxClass* ancestor) const {
     for (const LoxClass* klass = this; klass != nullptr; klass = klass->superclass.get()) {
         if (klass == ancestor) return true;
-    }
-    return false;
-}
-
-bool LoxClass::isErrorClass() const {
-    for (const LoxClass* klass = this; klass != nullptr; klass = klass->superclass.get()) {
-        if (klass->isErrorBase) return true;
-    }
-    return false;
-}
-
-bool LoxClass::isSetClass() const {
-    for (const LoxClass* klass = this; klass != nullptr; klass = klass->superclass.get()) {
-        if (klass->isSetBase) return true;
     }
     return false;
 }

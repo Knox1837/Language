@@ -40,6 +40,7 @@ Interpreter::Interpreter(const Interpreter* errorClassesFrom) {
 // Defines Error and its subclasses by running the prelude (mylang source, see util/error_classes.h), then remembers the classes by name.
 void Interpreter::installErrorClasses() {
     Lexer lexer(errorPreludeSource());
+    lexer.allowInternalNames();
     Parser parser(lexer.scanTokens());
     preludeStatements = parser.parse();
     run(preludeStatements);
@@ -47,8 +48,6 @@ void Interpreter::installErrorClasses() {
         Value value = environment->get(Token(TokenType::IDENTIFIER, name, 0));
         errorClasses[name] = std::dynamic_pointer_cast<LoxClass>(std::get<std::shared_ptr<Callable>>(value));
     }
-    errorClasses.at("Error")->isErrorBase = true;
-    errorClasses.at("Set")->isSetBase = true;
 }
 
 Interpreter::~Interpreter() = default; // must live here, not the header — see interpreter.h's comment
@@ -392,11 +391,9 @@ void Interpreter::visitGetExpr(Get& expr) {
         return;
     }
     if (std::holds_alternative<std::shared_ptr<Callable>>(object)) {
-        // Class.name reads a static method (a plain function value; an instance's own methods are not reachable this way).
+        // Class.name reads a static field, or else a static method (a plain function value; an instance's own methods are not reachable this way).
         if (auto klass = std::dynamic_pointer_cast<LoxClass>(std::get<std::shared_ptr<Callable>>(object))) {
-            auto method = klass->findStaticMethod(expr.name.lexeme);
-            if (!method) throw RuntimeError(expr.name, "Undefined static method '" + expr.name.lexeme + "'.");
-            result = Value{std::static_pointer_cast<Callable>(method)};
+            result = getClassProperty(*klass, expr.name);
             return;
         }
     }
@@ -404,19 +401,56 @@ void Interpreter::visitGetExpr(Get& expr) {
     throw RuntimeError(expr.name, "Only instances, classes, arrays, maps, and modules have properties.");
 }
 
+Value Interpreter::getClassProperty(LoxClass& klass, const Token& name) {
+    if (LoxClass* owner = klass.findStaticFieldOwner(name.lexeme)) return owner->staticFields.at(name.lexeme);
+    auto method = klass.findStaticMethod(name.lexeme);
+    if (!method) throw RuntimeError(name, "Undefined static method '" + name.lexeme + "'.");
+    return Value{std::static_pointer_cast<Callable>(method)};
+}
+
+// The class a value is, if it is one (what `Name.x = v` assigns a static field of).
+static std::shared_ptr<LoxClass> asClass(const Value& value) {
+    if (auto* callable = std::get_if<std::shared_ptr<Callable>>(&value)) return std::dynamic_pointer_cast<LoxClass>(*callable);
+    return nullptr;
+}
+
+void Interpreter::setClassField(LoxClass& klass, const Token& name, const Value& value) {
+    LoxClass* owner = klass.findStaticFieldOwner(name.lexeme);
+    if (!owner) throw RuntimeError(name, "Undefined static field '" + name.lexeme + "'."); // a class can't get new fields by assignment, only declare them
+    owner->staticFields[name.lexeme] = value;
+}
+
 void Interpreter::visitSetExpr(Set& expr) {
     Value object = evaluate(*expr.object);
+    if (auto klass = asClass(object)) {
+        Value value = evaluate(*expr.value);
+        setClassField(*klass, expr.name, value);
+        result = value;
+        return;
+    }
     if (!std::holds_alternative<std::shared_ptr<LoxInstance>>(object)) {
         throw RuntimeError(expr.name, "Only instances have fields.");
     }
     Value value = evaluate(*expr.value);
-    std::get<std::shared_ptr<LoxInstance>>(object)->set(expr.name, value);
+    {
+        CallLineScope callLine(expr.name.line); // a setter runs from here: it records this line as where it was called from
+        std::get<std::shared_ptr<LoxInstance>>(object)->set(expr.name, value, *this);
+    }
     result = value; // "a.b = c" is itself an expression, same as plain assignment
 }
 
 void Interpreter::visitCompoundSetExpr(CompoundSet& expr) {
     // `object` is evaluated exactly ONCE here and reused for both the read (via LoxInstance::get) and the write (via ->set)
     Value object = evaluate(*expr.object);
+    if (auto klass = asClass(object)) {
+        // Name.count += 1 on a static field
+        Value currentValue = getClassProperty(*klass, expr.name);
+        Value rhs = evaluate(*expr.value);
+        Value newValue = applyArithmeticOp(expr.op.type, expr.op, currentValue, rhs);
+        setClassField(*klass, expr.name, newValue);
+        result = newValue;
+        return;
+    }
     if (!std::holds_alternative<std::shared_ptr<LoxInstance>>(object)) {
         throw RuntimeError(expr.name, "Only instances have fields.");
     }
@@ -427,7 +461,7 @@ void Interpreter::visitCompoundSetExpr(CompoundSet& expr) {
     Value rhs = evaluate(*expr.value);
     Value newValue = applyArithmeticOp(expr.op.type, expr.op, currentValue, rhs);
 
-    instance->set(expr.name, newValue);
+    instance->set(expr.name, newValue, *this);
     result = newValue;
 }
 
@@ -480,6 +514,18 @@ void Interpreter::visitIfStmt(IfStmt& stmt) {
 }
 
 void Interpreter::visitWhileStmt(WhileStmt& stmt) {
+    if (stmt.runBodyFirst) {
+        // do { body } while (condition);  `continue` goes on to the condition check
+        do {
+            execute(*stmt.body);
+            if (loopSignal == LoopSignal::BREAK) {
+                loopSignal = LoopSignal::NONE;
+                return;
+            }
+            loopSignal = LoopSignal::NONE;
+        } while (isTruthy(evaluate(*stmt.condition)));
+        return;
+    }
     while (isTruthy(evaluate(*stmt.condition))) {
         execute(*stmt.body);
         if (loopSignal == LoopSignal::BREAK) {
@@ -749,7 +795,16 @@ void Interpreter::visitClassStmt(ClassStmt& stmt) {
     }
 
     auto klass = std::make_shared<LoxClass>(stmt.name.lexeme, superclass, std::move(methods), std::move(staticMethods));
+    for (auto& setterDecl : stmt.setters) {
+        klass->setters[setterDecl->name.lexeme] = std::make_shared<UserFunction>(setterDecl.get(), methodEnv, false);
+    }
     environment->assign(stmt.name, Value{klass});
+
+    // Static fields start now, in source order, once every method exists and the class is reachable by its name (an initializer may call a static method or build an instance, and read the fields above it as Name.field). They run in the scope the class is declared in.
+    for (auto& field : stmt.staticFields) {
+        Value initial = field.initializer ? evaluate(*field.initializer) : Value{};
+        klass->staticFields[field.name.lexeme] = std::move(initial);
+    }
 }
 
 void Interpreter::visitImportStmt(ImportStmt& stmt) {

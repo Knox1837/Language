@@ -58,6 +58,8 @@ public:
     void visitCallExpr(Call& expr) override;
     void visitGetExpr(Get& expr) override;
     void visitSetExpr(Set& expr) override;
+    Value getClassProperty(LoxClass& klass, const Token& name); // Class.name: a static field, else a static method
+    void setClassField(LoxClass& klass, const Token& name, const Value& value); // Class.name = value
     void visitThisExpr(This& expr) override;
     void visitFunctionExpr(FunctionExpr& expr) override;
     void visitSuperExpr(Super& expr) override;

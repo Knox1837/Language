@@ -5,6 +5,8 @@
 #include "native_function.h"
 #include "../interpreter/array_object.h"
 #include "../interpreter/map_object.h"
+#include "../interpreter/lox_instance.h"
+#include "../interpreter/lox_class.h"
 
 void registerTypeLib(std::shared_ptr<Environment> globals) {
     globals->define("isNumber", Value{std::make_shared<NativeFunction>(
@@ -65,6 +67,20 @@ void registerTypeLib(std::shared_ptr<Environment> globals) {
             return std::string("module");
         }
     )});
+
+    // className(x): the name of an instance's class, or of a class itself, as a string. `$className` is the hidden alias that the prelude's Error and Set toString() call (a program can neither type nor shadow it).
+    auto classNameFunction = std::make_shared<NativeFunction>(
+        "className", 1,
+        [](Interpreter&, std::vector<Value>& args) -> Value {
+            if (auto* instance = std::get_if<std::shared_ptr<LoxInstance>>(&args[0])) return (*instance)->getClass()->name;
+            if (auto* callable = std::get_if<std::shared_ptr<Callable>>(&args[0])) {
+                if (auto klass = std::dynamic_pointer_cast<LoxClass>(*callable)) return klass->name;
+            }
+            throw RuntimeError(Token(TokenType::IDENTIFIER, "className", 0), "Expected an instance or a class argument.");
+        }
+    );
+    globals->define("className", Value{classNameFunction});
+    globals->define("$className", Value{classNameFunction});
 
     globals->define("isNil", Value{std::make_shared<NativeFunction>(
         "isNil", 1,

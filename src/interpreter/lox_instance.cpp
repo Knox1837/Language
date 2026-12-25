@@ -27,10 +27,19 @@ Value LoxInstance::get(const Token& name, Interpreter& interpreter) {
     if (klass->findStaticMethod(name.lexeme)) {
         throw RuntimeError(name, "Can't access static method '" + name.lexeme + "' through an instance; use " + klass->name + "." + name.lexeme + ".");
     }
+    if (klass->findStaticFieldOwner(name.lexeme)) {
+        throw RuntimeError(name, "Can't access static field '" + name.lexeme + "' through an instance; use " + klass->name + "." + name.lexeme + ".");
+    }
     throw RuntimeError(name, "Undefined property '" + name.lexeme + "'.");
 }
 
-void LoxInstance::set(const Token& name, const Value& value) {
+void LoxInstance::set(const Token& name, const Value& value, Interpreter& interpreter) {
+    // A setter wins over a field of the same name: obj.x = v runs `set x(v)`.
+    if (auto setter = klass->findSetter(name.lexeme)) {
+        std::vector<Value> arguments{value};
+        setter->bind(shared_from_this())->call(interpreter, arguments);
+        return;
+    }
     auto it = fields.find(name.lexeme);
     if (it != fields.end()) {
         it->second = value; // an existing field: nothing to check (a getter's name can never have become a field)
@@ -55,7 +64,7 @@ std::string LoxInstance::toString() {
         if (!std::holds_alternative<std::string>(text)) throw RuntimeError(where, "toString() must return a string.");
         return std::get<std::string>(text);
     }
-    return defaultString(true);
+    return defaultString();
 }
 
 bool LoxInstance::hasToString() const {
@@ -63,25 +72,6 @@ bool LoxInstance::hasToString() const {
     return method && !method->isGetter();
 }
 
-std::string LoxInstance::defaultString(bool runMethods) const {
-    if (klass->isSetClass()) {
-        // a Set prints its elements, in the order values() gives them, the way an array prints its own: Set{1, 2, 3}
-        std::string out = klass->name + "{";
-        auto items = fields.find("items");
-        if (items != fields.end() && std::holds_alternative<std::shared_ptr<MapObject>>(items->second)) {
-            bool first = true;
-            for (const auto& entry : std::get<std::shared_ptr<MapObject>>(items->second)->entries) {
-                if (!first) out += ", ";
-                first = false;
-                out += runMethods ? stringifyValue(keyToValue<Value>(entry.first)) : stringifyValuePlain(keyToValue<Value>(entry.first));
-            }
-        }
-        return out + "}";
-    }
-    if (klass->isErrorClass()) {
-        auto message = fields.find("message");
-        std::string text = message == fields.end() ? "" : runMethods ? stringifyValue(message->second) : stringifyValuePlain(message->second);
-        return text.empty() ? klass->name : klass->name + ": " + text;
-    }
+std::string LoxInstance::defaultString() const {
     return "<instance of " + klass->name + ">";
 }

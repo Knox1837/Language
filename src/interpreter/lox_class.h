@@ -21,13 +21,16 @@ public:
     // Same walk up the superclass chain, for the `static` methods (called on the class, never bound to an instance).
     std::shared_ptr<UserFunction> findStaticMethod(const std::string& methodName);
 
+    // Same walk, for `set name(value)` setters (instance methods that run on `obj.name = value`).
+    std::shared_ptr<UserFunction> findSetter(const std::string& setterName);
+    std::unordered_map<std::string, std::shared_ptr<UserFunction>> setters; // filled by Interpreter::visitClassStmt, after construction
+
+    // `static name = ...;` variables, which belong to the class: Name.name reads them and assigns them. A subclass shares its parent's (Sub.name is Parent's variable), so a write goes to the class that declared it.
+    std::unordered_map<std::string, Value> staticFields;
+    LoxClass* findStaticFieldOwner(const std::string& fieldName); // the class in this one's chain that declares it, or nullptr
+
     // Is `ancestor` this class or one of its superclasses? (Identity, not name.) Used by typed catch clauses.
     bool isSubclassOf(const LoxClass* ancestor) const;
-    // Does this class descend from the built-in `Error`? Instances of such classes print as "Name: message".
-    bool isErrorClass() const;
-    bool isSetClass() const;
-    bool isSetBase = false; // set on the built-in Set class itself: its instances print as Set{...}
-    bool isErrorBase = false; // set on the built-in Error class itself, once the prelude has defined it
 
     int arity() const override;   // arity of init() if defined, else 0
     int maxArity() const override; // most init() accepts, else 0

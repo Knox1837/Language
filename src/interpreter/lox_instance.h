@@ -18,10 +18,11 @@ public:
     // Throws RuntimeError if neither a field nor a method with that name exists.
     Value get(const Token& name, Interpreter& interpreter);
 
-    // obj.name: value - always writes/creates a field on the instance
+    // obj.name = value - always writes/creates a field on the instance
     // itself (this language has no fixed field list - fields are created on first assignment, same as Python's self.x = ... in __init__).
     // Throws RuntimeError if the class has a getter of that name (a getter can't be assigned).
-    void set(const Token& name, const Value& value);
+    // Assigns a property: through the class's setter of that name if it has one (which runs user code, so it needs the interpreter), else the field.
+    void set(const Token& name, const Value& value, Interpreter& interpreter);
 
     // Sets a field directly, with no getter check: used to build the error objects for language errors.
     void setField(const std::string& name, Value value) { fields[name] = std::move(value); }
@@ -34,8 +35,8 @@ public:
     // True if the class has a toString() method that toString() would call (not a getter). `string + instance` uses this to decide whether the instance can be joined to a string.
     bool hasToString() const;
 
-    // The built-in text: "Set{1, 2}" for a Set, "Name: message" (just "Name" when the message is empty) for an instance of a class that descends from Error, else "<instance of Name>". With runMethods false, nothing a user wrote is called (a message that is itself an instance prints plain).
-    std::string defaultString(bool runMethods = true) const;
+    // The text of an instance whose class has no toString(): "<instance of Name>". (Error and Set have a toString() of their own, written in the prelude.)
+    std::string defaultString() const;
 
 private:
     std::shared_ptr<LoxClass> klass;
