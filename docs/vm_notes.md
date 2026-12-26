@@ -1798,8 +1798,8 @@ word (`STATIC`).
 - **Changed message.** `Only instances, arrays, maps, and modules have
   properties.` now reads `Only instances, classes, arrays, maps, and modules
   have properties.` in both engines.
-- **Not done.** Static fields (`Name.x = 1`), `super.method()` reaching a
-  parent's static method, and getters/setters.
+- **Not done.** `super.method()` reaching a parent's static method. (Static fields and setters came later; see
+  "Do-while, setters, static fields".)
 
 ## Design note: spread calls
 
@@ -2000,8 +2000,7 @@ Four small built-ins. `type()` already gives a value's type name, so no `typeof`
   in the VM (`raiseError(pop())`). Both use the line of the `throw` keyword.
 - **The classes are mylang source.** `util/error_classes.h` holds a prelude (`Error` with `init(message = "")`, and nine
   subclasses) that each engine runs when it starts (about 2 ms), then looks the classes up once by name
-  (`Interpreter::errorClasses`, `VM::errorClasses`). The `Error` class gets `isErrorBase`; `isErrorClass()` walks the
-  superclass chain. Error objects print as `Name: message` in both engines' stringify. A typed catch compares against the
+  (`Interpreter::errorClasses`, `VM::errorClasses`). Error objects print as `Name: message` through the prelude's `Error.toString()` (see "toString protocol"). A typed catch compares against the
   remembered classes, not the global variables of the same name, which a program may reassign. An imported file's
   interpreter (`Interpreter(const Interpreter*)`) / module globals (VM) share the importer's classes.
 - **Tree-walker.** `TryStmt` holds a `std::vector<CatchClause>`. `runTryCatch` only copies the error inside its `catch`
@@ -2016,8 +2015,7 @@ Four small built-ins. `type()` already gives a value's type name, so no `typeof`
   again from the hidden locals, with its first trace. `OP_CATCH_MATCH` is emitted with the line of the `catch` keyword so
   `A catch type must be a class.` has the tree-walker's line.
 - **Kinds.** `A catch type must be` is `"type"` in `error_kind.h`.
-- **Not done.** Several classes in one clause, `line`/`trace` fields on error objects, a general `toString` protocol [done later, see "toString protocol"] (error
-  objects are special-cased in both stringify functions), `assert` failures as `Error` objects (still `"user"` strings).
+- **Not done.** Several classes in one clause, `line`/`trace` fields on error objects, `assert` failures as `Error` objects (still `"user"` strings).
 
 
 ## String interpolation
@@ -2084,8 +2082,7 @@ Four small built-ins. `type()` already gives a value's type name, so no `typeof`
   not a new value type. It keeps its elements as the keys of a map in the field `items`, so key rules, ordering and errors come
   from maps for free, and nothing in either engine's value representation, GC or equality changed. Its methods only use
   *method-call syntax* on that map and on arrays (`this.items.hasKey(x)`), never a global function, so a program that has its own
-  variable called `keys` or `remove` cannot break it. The only thing special-cased in the engines is printing: `isSetBase` on the
-  class (like `isErrorBase`) makes `LoxInstance::toString` / the VM's `stringifyImpl` print `Name{a, b}` from `items`.
+  variable called `keys` or `remove` cannot break it. Printing is the prelude's `Set.toString()` (`Name{a, b}` from `items`), with nothing special-cased in the engines.
   Imports share the importer's classes exactly as they share the error classes (the loop over `kPreludeClassNames`).
 - **Known limits.** A set is not iterable (`for (x in set.values())`), `==` compares identity (`equals()` compares contents),
   there is no `toString` method on `Set` itself (see "toString protocol" for user classes), and the error for an unusable element is the map's
@@ -2095,9 +2092,11 @@ Four small built-ins. `type()` already gives a value's type name, so no `typeof`
 ## toString protocol
 
 - **Rule.** An instance prints as what its class's `toString()` method returns (found with `findMethod`, so inherited; getters and
-  fields are ignored). A class without one keeps the built-in text: `Set{...}`, `Name: message` for `Error`s, `<instance of Name>`.
-  The `isErrorBase` / `isSetBase` special cases stay as the *defaults*; a user `toString` is tried first. (Moving them into the prelude
-  needs a way to read an instance's class name from mylang, so it was left out.)
+  fields are ignored). A class without one prints `<instance of Name>`. `Error` and `Set` have a `toString()` of their own in the prelude (`error_classes.h`),
+  so the `isErrorBase` / `isSetBase` special cases are gone; `Error.toString` uses only `$className`, interpolation and a typed
+  `catch (e: NameError)` (a subclass whose `init` never set `message` prints just its name), so a program's own `className`, `str`
+  or `NameError` variable can't break it. `$className` is a hidden alias of the `className` builtin, like `$str`: the prelude is
+  lexed with `Lexer::allowInternalNames()` (and `Compiler::compile(source, true)`), which lets `$name` be an identifier; programs never are.
 - **Tree-walker.** `stringifyValue` is a free function, so it finds an interpreter through `Interpreter::active()` (set by RAII in
   `run()` and `interpret()`; any interpreter will do, a function runs in its own closure's scope). `LoxInstance::toString()` binds
   and calls the method; `defaultString(runMethods)` is the old built-in text. `stringifyValuePlain` never runs user code: it builds
@@ -2117,3 +2116,31 @@ Four small built-ins. `type()` already gives a value's type name, so no `typeof`
 - **`+`.** `string + instance` (either order, also `+=`) joins the instance's `toString()` text when the class has one
   (`LoxInstance::hasToString` / `hasToStringMethod`); the tree-walker's `applyArithmeticOp` and the VM's `OP_ADD` both do it, and
   an error from the method gets the operator's line. Everything else keeps the old error. Test: `tostring_plus`.
+
+
+## Do-while, setters, static fields, argument grammar
+
+- **do-while.** Token `DO`. The parser reuses `WhileStmt` with `runBodyFirst` (the tree-walker's `visitWhileStmt` has a `do { } while`
+  branch; `continue` falls through to the condition). The compiler's `doWhileStatement` emits the body, then the condition and an
+  `OP_JUMP_IF_FALSE` / `OP_LOOP` back to the body start. `continue` can't jump back to a known place, so `LoopInfo` has
+  `forwardContinue` / `continueJumps`: those forward jumps are patched to land on the condition. `break` is patched after the loop
+  exactly as for `while`.
+- **Setters.** `set name(v) { }` (soft keyword, like `get`). `FunctionStmt::isSetter`; `ClassStmt::setters`; `LoxClass::setters` /
+  `findSetter`, `VMClass::setters` / `findSetter` (new opcode `OP_SETTER`, the setter table is traced by the GC). `obj.name = v` (and
+  `+=`, `++`) checks for a setter before looking at fields: `LoxInstance::set(name, value, interpreter)` calls it; the VM's
+  `OP_SET_PROPERTY` runs it with `callFunction` and pushes the assigned value (the setter's return value is dropped). A setter lives
+  in its own table so it can share a name with a getter; sharing one with a method is a syntax error.
+- **Static fields.** `static name = expr;` / `static name;`. `ClassStmt::staticFields`, `LoxClass::staticFields` /
+  `findStaticFieldOwner`, `VMClass::staticFields` (new opcode `OP_STATIC_FIELD`, values traced by the GC). Reads and writes go to
+  the class in the chain that declared the field. `Name.x` reads a field before a static method; the not-found message is still
+  `Undefined static method 'x'.`. `OP_CHECK_FIELDS` now accepts a class, and `OP_SET_PROPERTY` on a class assigns a declared field or
+  is `Undefined static field 'x'.`. The VM compiler's single pass would run an initializer before methods written later in the body, so
+  the class body is compiled in **two passes** over the same tokens: pass 1 compiles methods, getters, setters and static methods and
+  steps over fields (`skipStaticField`); pass 2 rewinds and compiles only the fields, stepping over the rest (`skipClassMember`). The
+  tree-walker evaluates the initializers after building the class, in source order, so both engines give the same results.
+- **Argument grammar.** `arityMessage` (tree-walker `callable.h`, VM `vm.cpp`) says `argument` when exactly one (or at least one) is
+  expected: `Expected 1 argument but got 0.`, `Expected at least 1 argument but got 0.`; every other count stays `arguments`.
+- **className.** A builtin in both engines (`type_lib.cpp`, `vm_stdlib.cpp`), also defined as `$className`.
+- Tests: `do_while`, `err_do_without_while`, `err_do_while_semicolon`, `setters`, `err_setter_params`, `err_setter_conflicts`,
+  `static_fields`, `err_static_field_conflicts`, `err_static_field_semicolon`, `err_static_field_this`, `classname_error_set`,
+  `err_throw_error_tostring`.

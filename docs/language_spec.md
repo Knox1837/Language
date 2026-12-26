@@ -47,11 +47,12 @@ and       else      false     for       if        nil
 or        print     return    true      var       while     def
 class     this      super     import    as        break     continue
 in        try       catch     switch    case      default
-static
+static    do
 ```
 
-`in`, `try`, `catch`, `finally`, `throw`, `switch`, `case`, `default` and `static` are reserved, so they
-can no longer be used as variable or function names.
+`in`, `try`, `catch`, `finally`, `throw`, `switch`, `case`, `default`, `static` and `do` are reserved, so they
+can no longer be used as variable or function names. (`get` and `set` are only special in front of a
+name inside a class body: `get(key)` and `set(key, value)` are still ordinary method names.)
 
 ## Data types
 
@@ -225,20 +226,23 @@ program     -> declaration* EOF
 declaration -> importDecl | classDecl | funDecl | varDecl | statement
 importDecl  -> "import" STRING "as" IDENTIFIER ";"
 classDecl   -> "class" IDENTIFIER ( "<" IDENTIFIER )? "{" member* "}"
-member      -> "static"? method | getter
+member      -> "static"? method | getter | setter | staticField
 method      -> IDENTIFIER "(" parameters? ")" block
 getter      -> "get" IDENTIFIER "(" ")" block
+setter      -> "set" IDENTIFIER "(" IDENTIFIER ")" block
+staticField -> "static" IDENTIFIER ( "=" expression )? ";"
 funDecl     -> "def" IDENTIFIER "(" parameters? ")" block
 funExpr     -> "def" "(" parameters? ")" block
 parameters  -> parameter ( "," parameter )*
 parameter   -> IDENTIFIER ( "=" expression )? | "..." IDENTIFIER
 varDecl     -> "var" IDENTIFIER ( "=" expression )? ";"
-statement   -> exprStmt | printStmt | ifStmt | switchStmt | whileStmt | forStmt | returnStmt
+statement   -> exprStmt | printStmt | ifStmt | switchStmt | whileStmt | doWhileStmt | forStmt | returnStmt
              | breakStmt | continueStmt | tryStmt | block
 ifStmt      -> "if" "(" expression ")" statement ( "else" statement )?
 switchStmt  -> "switch" "(" expression ")" "{" clause* "}"
 clause      -> ( "case" expression ( "," expression )* | "default" ) ":" declaration*
 whileStmt   -> "while" "(" expression ")" statement
+doWhileStmt -> "do" statement "while" "(" expression ")" ";"
 forStmt     -> "for" "(" ( varDecl | exprStmt | ";" ) expression? ";" incrementClause? ")" statement
              | "for" "(" "var" IDENTIFIER "in" expression ")" statement
 incrementClause -> expression | target ( "++" | "--" )
@@ -281,6 +285,29 @@ primary     -> NUMBER | STRING | "true" | "false" | "nil" | "this"
   This means nested functions correctly retain access to outer
   variables even after the outer function has returned (see example
   below).
+
+## Do-while loops
+
+`do { ... } while (condition);` runs the body first and checks the condition after
+it, so the body always runs at least once:
+
+```
+var tries = 0;
+do {
+    tries += 1;
+    print "try ${tries}";
+} while (tries < 3);        // try 1, try 2, try 3
+
+var n = 10;
+do { print "once"; } while (n < 5);   // prints once: the condition is false from the start
+```
+
+- The body is any statement (usually a block). The condition is in parentheses and the
+  statement ends with `;`.
+- `break;` leaves the loop. `continue;` skips the rest of the body and goes on to the
+  condition check (not straight back to the body).
+- Variables declared in the body are not visible in the condition.
+- Both engines treat `do` as a reserved word.
 
 ## For loops
 
@@ -396,7 +423,7 @@ for (var i, c in "hi") print str(i) + ":" + c;            // 0:h, then 1:i
 
 ## Break and continue
 
-`break;` leaves the innermost enclosing `while`, `for` or for-in loop (or `switch`,
+`break;` leaves the innermost enclosing `while`, `do`-`while`, `for` or for-in loop (or `switch`,
 see "Switch") immediately.
 `continue;` skips the rest of the current iteration of the innermost enclosing
 loop and starts the next one:
@@ -569,7 +596,7 @@ print sum(1, 2, 3, 4);  // 10
   `def f(a, b = 2, ...rest)`.
 - **Argument counts have no upper limit.** The minimum is the number of
   required parameters, so `def f(a, ...rest)` called with no arguments is
-  `Expected at least 1 arguments but got 0.` A function with only a rest
+  `Expected at least 1 argument but got 0.` A function with only a rest
   parameter accepts any number of arguments, including none.
 - **It works everywhere a function does:** methods, `init()` and function
   expressions (`def(a, ...r) { ... }`), and as a callback: `map`, `filter`,
@@ -743,6 +770,41 @@ print c.diameter;     // 20: computed again
   name follows it, so a method called `get(key) { }` and a variable called `get` keep
   working.
 
+## Setters
+
+A setter is a method that runs when a property is assigned. Write `set` in front of a
+method name, with exactly one parameter; `obj.name = value` then runs the body, with `this`
+bound and the parameter holding the value. Together with a getter of the same name it makes
+a property that checks what is stored:
+
+```
+class Temperature {
+    init(celsius) { this.celsius = celsius; }      // goes through the setter
+    get celsius() { return this.degrees; }
+    set celsius(value) {
+        if (type(value) != "number") { error("celsius must be a number"); }
+        this.degrees = value;
+    }
+}
+var t = Temperature(20);
+t.celsius = 25;             // runs the setter
+t.celsius += 5;             // reads the getter, then runs the setter with 30
+```
+
+- **The assignment still evaluates to the value assigned,** whatever the setter returns:
+  `var r = (t.celsius = 5);` makes `r` 5.
+- **A setter wins over a field of the same name,** so `this.celsius = ...` in `init` runs it.
+  Inside the setter, store the value under a *different* name (`this.degrees` above): assigning
+  `this.celsius` inside `set celsius` calls the setter again, until `Stack overflow` (a `LimitError`).
+- **A getter, a setter, or both.** A setter alone makes a property that can be written but not read
+  (reading it is `Undefined property 'x'.`). A getter alone can't be assigned to
+  (`Can't assign to getter 'x'.`).
+- **Inherited and overridable,** like methods.
+- **Rules (syntax errors):** exactly one parameter, with no default and not a rest parameter
+  (`A setter must have exactly one parameter.`); not named `init`; not `static`; and a class can't
+  have a setter and an ordinary method of the same name.
+- **Only in the class body.** A setter is not a property of the instance: `obj.set` is nothing.
+
 ## toString
 
 A class can say how its instances print by defining a method named `toString`:
@@ -761,7 +823,7 @@ print [p, Point(3, 4)];     // [(1, 2), (3, 4)]
 - **Where it is used:** `print`, `str(x)`, `"${x}"`, `join`, and an instance inside an array or
   a map. It is also what an uncaught `throw instance;` prints after `Runtime error: `.
 - **It is an ordinary method:** no parameters (one that needs arguments is
-  `Expected 1 arguments but got 0.`), inherited by subclasses, overridable, and
+  `Expected 1 argument but got 0.`), inherited by subclasses, overridable, and
   `super.toString()` works when a parent class defines one. `p.toString()` calls it directly.
 - **It must return a string:** anything else is the runtime error `toString() must return a
   string.` (kind `"type"`, a `TypeError`), reported on the line of the `print` or call that
@@ -771,11 +833,13 @@ print [p, Point(3, 4)];     // [(1, 2), (3, 4)]
 - **`+`:** a string plus an instance that has a `toString` (either order) joins its text:
   `"p = " + p`, `p + "!"`, `s += p`. Two instances, a number plus an instance, or an instance
   without a `toString` is still `Operands must be two numbers or two strings.`
-- **Built-in defaults stay:** a class without `toString` prints `<instance of Name>`; `Error`
-  objects print `Name: message` and sets `Set{...}`. A subclass of `Error` or `Set` may define
-  its own `toString`, which wins (those built-in classes have no `toString` to call with `super`).
+- **Default text:** a class without `toString` prints `<instance of Name>`.
+- **`Error` and `Set` have one too** (written in mylang, in the prelude): an error object prints
+  `Name: message` (just `Name` when the message is empty), and a set `Name{1, 2}`, with the name of
+  the actual class, so `class Tags < Set {}` prints `Tags{...}`. A subclass can override it and still
+  use theirs: `toString() { return "[404] " + super.toString(); }`.
 - **Uncaught:** if `toString` itself fails while an uncaught thrown instance is being
-  reported, the plain text (`Name: message`) is printed instead.
+  reported, `<instance of Name>` is printed instead.
 
 ## Static methods
 
@@ -810,8 +874,40 @@ print sq(5);                  // 25
   to override it. `super` cannot be used to reach the parent's static version;
   call it by the class name (`Base.hello()`).
 - **A static method cannot be named `init`:** `A static method can't be named
-  'init'.` There are no static fields yet (`Counter.x = 1` is `Only instances
-  have fields.`).
+  'init'.`
+
+## Static fields
+
+A `static` declaration with a name and `=` (or just a name) is a variable that belongs to
+the class itself, not to its instances. It is read and assigned as `ClassName.name`:
+
+```
+class Counter {
+    static count = 0;
+    static label;                       // no initializer: starts as nil
+    init() { Counter.count += 1; }
+    static reset() { Counter.count = 0; }
+}
+Counter(); Counter();
+print Counter.count;                    // 2
+Counter.count++;                        // works like any assignment target
+```
+
+- **The initializer runs once, when the class is declared,** in the scope around the class, after
+  every method of the class exists. It may call a static method, build an instance
+  (`static DEFAULT = Config("x");`, even if `init` is written further down), name the class, and
+  read the static fields above it as `Name.field`. It has no `this` or `super`
+  (`Can't use 'this' in a static method.`). An error in it comes out of the class declaration.
+- **Fields are initialized in source order,** each seeing the ones above it.
+- **A subclass shares its parent's fields:** `Kid.n` is `Parent.n`, and assigning it changes the
+  one variable.
+- **A class can't get a new field by assignment:** `Counter.nothing = 1` is
+  `Undefined static field 'nothing'.` Reading one that isn't declared is
+  `Undefined static method 'nothing'.` (a name can be a static method or a static field).
+- **Not through an instance:** `Counter().count` is `Can't access static field 'count' through an
+  instance; use Counter.count.`
+- **Rules (syntax errors):** a name can't be declared twice as a static field (`Duplicate static
+  field 'x'.`), and can't also be a static method of the class.
 
 ## Inheritance
 
@@ -1262,6 +1358,7 @@ Exit codes: `0` normal end, `70` an uncaught runtime error (both engines), `65` 
 |---|---|---|
 | `isNumber(x)` / `isString(x)` / `isBool(x)` / `isArray(x)` / `isMap(x)` / `isNil(x)` | any → bool | |
 | `isFunction(x)` | any → bool | true for both user-defined functions AND classes (a class is callable — calling it constructs an instance) |
+| `className(x)` | instance or class → string | the name of an instance's class, or of a class itself: `className(Point(1, 2))` and `className(Point)` are both `"Point"`. Anything else is `Expected an instance or a class argument.` |
 | `type(x)` | any → string | `"number"`, `"string"`, `"bool"`, `"nil"`, `"array"`, `"map"`, `"function"`, `"instance"` or `"module"`. `"function"` covers everything `isFunction` accepts: functions, built-ins, classes and bound methods |
 
 An error raised by a built-in (`len(5)`, `sqrt("x")`, `assert(...)`, `error(...)`)
