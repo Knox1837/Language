@@ -68,27 +68,6 @@ static std::string stringifyImpl(const VMValue& value, StringifyState& state) {
             }
             return asVMString(text);
         }
-        if (instance->klass->isSetClass()) {
-            // a Set prints its elements, in the order values() gives them, the way an array prints its own: Set{1, 2, 3}
-            std::string out = instance->klass->name + "{";
-            auto items = instance->fields.find("items");
-            if (items != instance->fields.end() && isVMMap(items->second)) {
-                bool first = true;
-                for (const auto& entry : asVMMap(items->second)->entries) {
-                    if (!first) out += ", ";
-                    first = false;
-                    out += stringifyImpl(keyToValue<VMValue>(entry.first), state);
-                }
-            }
-            return out + "}";
-        }
-        if (instance->klass->isErrorClass()) {
-            // an Error object prints as "Name: message" (just "Name" when the message is empty)
-            auto message = instance->fields.find("message");
-            std::string text = message == instance->fields.end() ? "" : stringifyImpl(message->second, state);
-            if (state.failed) return "";
-            return text.empty() ? instance->klass->name : instance->klass->name + ": " + text;
-        }
         return "<instance of " + instance->klass->name + ">";
     }
     if (isVMModule(value)) return "<module>";
@@ -554,6 +533,21 @@ static void registerType(Globals& globals) {
         result = std::string(name);
         return true;
     });
+
+    // className(x): the name of an instance's class, or of a class itself. `$className` is the hidden alias the prelude's Error and Set toString() call (a program can neither type nor shadow it).
+    define(globals, "className", 1, [](std::vector<VMValue>& args, VMValue& result, std::string& error) {
+        if (isVMInstance(args[0])) {
+            result = asVMInstance(args[0])->klass->name;
+            return true;
+        }
+        if (isVMClass(args[0])) {
+            result = asVMClass(args[0])->name;
+            return true;
+        }
+        error = "Expected an instance or a class argument.";
+        return false;
+    });
+    globals["$className"] = globals["className"];
 
     define(globals, "isNil", 1, [](std::vector<VMValue>& args, VMValue& result, std::string&) {
         result = isVMNil(args[0]);

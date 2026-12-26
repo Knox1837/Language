@@ -32,6 +32,13 @@ inline const char* errorPreludeSource() {
     return R"(
 class Error {
     init(message = "") { this.message = message; }
+    // "Name: message", or just "Name" when the message is empty (or the object has no message: a subclass whose init never set one). It uses only the hidden $className and string interpolation, which a program can't shadow.
+    toString() {
+        var text = "";
+        try { text = "${this.message}"; } catch (e: NameError) { }
+        var name = $className(this);
+        return text == "" ? name : name + ": " + text;
+    }
 }
 class TypeError < Error {}
 class ValueError < Error {}
@@ -43,7 +50,7 @@ class IOError < Error {}
 class LimitError < Error {}
 class ImportError < Error {}
 
-// Set: a collection of distinct strings, numbers and booleans (the things a map can be keyed by), kept in a map. It only uses the methods of maps and arrays, never a global function, so a program's own variable called `keys` or `remove` cannot break it. Both engines print it as Set{...} (isSetBase, see lox_class.h).
+// Set: a collection of distinct strings, numbers and booleans (the things a map can be keyed by), kept in a map. It only uses the methods of maps and arrays, never a global function, so a program's own variable called `keys` or `remove` cannot break it. It prints as Set{1, 2} (the subclass's name for a subclass) through its toString().
 class Set {
     init(items = nil) {
         this.items = {};
@@ -93,6 +100,16 @@ class Set {
         return true;
     }
     equals(other) { return this.size == other.size and this.isSubsetOf(other); }
+    toString() {
+        var out = $className(this) + "{";
+        var first = true;
+        for (var x in this.items.keys()) {
+            if (!first) { out += ", "; }
+            first = false;
+            out += "${x}";
+        }
+        return out + "}";
+    }
 }
 )";
 }

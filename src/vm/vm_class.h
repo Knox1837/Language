@@ -34,21 +34,24 @@ public:
         }
         return false;
     }
-    // Does this class descend from the built-in Error? Instances of such classes print as "Name: message".
-    bool isErrorClass() const {
+    // `set name(value)` setters: instance methods that run on `obj.name = value`. Same walk up the chain as methods.
+    std::unordered_map<std::string, std::shared_ptr<VMClosure>> setters;
+    std::shared_ptr<VMClosure> findSetter(const std::string& setterName) const {
         for (const VMClass* klass = this; klass != nullptr; klass = klass->superclass.get()) {
-            if (klass->isErrorBase) return true;
+            auto found = klass->setters.find(setterName);
+            if (found != klass->setters.end()) return found->second;
         }
-        return false;
+        return nullptr;
     }
-    bool isSetClass() const {
-        for (const VMClass* klass = this; klass != nullptr; klass = klass->superclass.get()) {
-            if (klass->isSetBase) return true;
+
+    // `static name = ...;` variables that belong to the class. A subclass shares its parent's, so a write goes to the class that declared the field (findStaticFieldOwner).
+    std::unordered_map<std::string, VMValue> staticFields;
+    VMClass* findStaticFieldOwner(const std::string& fieldName) {
+        for (VMClass* klass = this; klass != nullptr; klass = klass->superclass.get()) {
+            if (klass->staticFields.count(fieldName)) return klass;
         }
-        return false;
+        return nullptr;
     }
-    bool isSetBase = false; // set on the built-in Set class itself: its instances print as Set{...}
-    bool isErrorBase = false; // set on the built-in Error class itself, once the prelude has defined it
 
     // Same walk up the chain, for the static methods (a subclass inherits its parent's).
     std::shared_ptr<VMClosure> findStaticMethod(const std::string& methodName) const {
@@ -63,11 +66,15 @@ public:
         if (superclass) visit(superclass.get());
         for (const auto& method : methods) visit(method.second.get());
         for (const auto& method : staticMethods) visit(method.second.get());
+        for (const auto& setter : setters) visit(setter.second.get());
+        for (const auto& field : staticFields) gcVisitValue(field.second, visit);
     }
     void dropChildren() override {
         superclass.reset();
         methods.clear();
         staticMethods.clear();
+        setters.clear();
+        staticFields.clear();
     }
 };
 

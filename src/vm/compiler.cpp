@@ -7,8 +7,9 @@
 #include <iostream>
 #include <cstdlib>
 
-std::shared_ptr<VMFunction> Compiler::compile(const std::string& source) {
+std::shared_ptr<VMFunction> Compiler::compile(const std::string& source, bool internalNames) {
     Lexer lexer(source);
+    if (internalNames) lexer.allowInternalNames();
     tokens = lexer.scanTokens();
     current = 0;
     hadError = lexer.hadError(); // an error the lexer already printed (unknown escape, stray character, unterminated string) means the program is not run
@@ -193,21 +194,51 @@ void Compiler::classDeclaration() {
     namedVariable(className, false); // the class itself, kept on the stack while the methods are attached to it
     consume(TokenType::LEFT_BRACE, "Expect '{' before class body.");
     std::unordered_map<std::string, bool> instanceNames;
-    // `get` is only a keyword here, and only when a name follows it: `get(key) { }` is still an ordinary method called get.
-    auto atGetter = [&]() { return check(TokenType::IDENTIFIER) && peek().lexeme == "get" && static_cast<size_t>(current) + 1 < tokens.size() && tokens[static_cast<size_t>(current) + 1].type == TokenType::IDENTIFIER; };
+    std::unordered_set<std::string> setterNames; // a setter may share a name with a getter, not with a method
+    std::unordered_set<std::string> staticMethodNames;
+    // `get` and `set` are only keywords here, and only when a name follows them: `get(key) { }` and `set(key, v) { }` are still ordinary methods.
+    auto atGetter = [&]() { return check(TokenType::IDENTIFIER) && peek().lexeme == "get" && checkAhead(1, TokenType::IDENTIFIER); };
+    auto atSetter = [&]() { return check(TokenType::IDENTIFIER) && peek().lexeme == "set" && checkAhead(1, TokenType::IDENTIFIER); };
+    // after `static`: `name = ...;` or `name;` is a field, `name(` a method
+    auto atStaticField = [&]() { return check(TokenType::IDENTIFIER) && (checkAhead(1, TokenType::EQUAL) || checkAhead(1, TokenType::SEMICOLON)); };
+
+    // Pass 1: every method, getter, setter and static method. A static field's initializer may use any of them (call a static method, build an instance of the class), wherever in the body it is written, so the fields wait for pass 2.
+    const int bodyStart = current;
     while (!check(TokenType::RIGHT_BRACE) && !isAtEnd()) {
         if (match(TokenType::STATIC)) {
+            if (atStaticField()) {
+                skipStaticField();
+                continue;
+            }
             if (atGetter()) {
                 errorAt(peek(), "A getter can't be static."); // reported; the rest is compiled as a static method
                 advance(); // the `get`
+            } else if (atSetter()) {
+                errorAt(peek(), "A setter can't be static.");
+                advance(); // the `set`
             }
+            staticMethodNames.insert(peek().lexeme);
             staticMethod();
         } else {
             bool getter = atGetter();
-            if (getter) advance(); // the `get`
-            method(getter, instanceNames);
+            bool setter = !getter && atSetter();
+            if (getter || setter) advance(); // the `get` / `set`
+            method(getter, setter, instanceNames, setterNames);
         }
     }
+
+    // Pass 2: the static fields, in source order, now that the class has all its methods. (The tokens are simply read again; everything else is stepped over without a word, since pass 1 reported its errors.)
+    const int bodyEnd = current;
+    current = bodyStart;
+    std::unordered_set<std::string> staticFieldNames;
+    while (current < bodyEnd && !isAtEnd()) {
+        if (match(TokenType::STATIC) && atStaticField()) {
+            staticField(staticFieldNames, staticMethodNames);
+        } else {
+            skipClassMember();
+        }
+    }
+    current = bodyEnd;
     consume(TokenType::RIGHT_BRACE, "Expect '}' after class body.");
     emitByte(OpCode::OP_POP); // the class
     inStaticMethod = outerInStatic;
@@ -216,6 +247,59 @@ void Compiler::classDeclaration() {
         endScope(); // discards (or closes, if a method captured it) the hidden `super` local
     }
     classStack.pop_back();
+}
+
+void Compiler::staticField(std::unordered_set<std::string>& fieldNames, const std::unordered_set<std::string>& staticMethodNames) {
+    consume(TokenType::IDENTIFIER, "Expect static field name.");
+    Token name = previous();
+    size_t nameConstant = identifierConstant(name);
+    if (!fieldNames.insert(name.lexeme).second) errorAt(name, "Duplicate static field '" + name.lexeme + "'.");
+    if (staticMethodNames.count(name.lexeme)) errorAt(name, "A class can't have both a static field and a static method named '" + name.lexeme + "'.");
+
+    // The initializer runs once, when the class is built, in the scope the class is declared in: no `this` or `super`, like a static method.
+    bool outer = inStaticMethod;
+    inStaticMethod = true;
+    if (match(TokenType::EQUAL)) expression();
+    else emitByte(OpCode::OP_NIL);
+    inStaticMethod = outer;
+    consume(TokenType::SEMICOLON, "Expect ';' after static field.");
+
+    emitConstantOp(OpCode::OP_STATIC_FIELD, nameConstant);
+}
+
+// Moves past one token, keeping track of how deeply nested in ( [ { it is.
+static void skipToken(const Token& token, int& depth) {
+    switch (token.type) {
+        case TokenType::LEFT_PAREN: case TokenType::LEFT_BRACKET: case TokenType::LEFT_BRACE: depth++; break;
+        case TokenType::RIGHT_PAREN: case TokenType::RIGHT_BRACKET: case TokenType::RIGHT_BRACE: depth--; break;
+        default: break;
+    }
+}
+
+void Compiler::skipStaticField() {
+    advance(); // the name
+    int depth = 0;
+    while (!isAtEnd()) {
+        if (depth == 0 && (check(TokenType::SEMICOLON) || check(TokenType::RIGHT_BRACE))) break; // the end of the field (or of the class, if its `;` is missing)
+        skipToken(peek(), depth);
+        advance();
+    }
+    match(TokenType::SEMICOLON);
+}
+
+void Compiler::skipClassMember() {
+    // [get|set] name "(" params ")" "{" body "}", with the `static` (if any) already gone
+    while (!isAtEnd() && !check(TokenType::LEFT_PAREN) && !check(TokenType::RIGHT_BRACE)) advance();
+    int depth = 0;
+    bool sawBody = false;
+    while (!isAtEnd()) {
+        if (depth == 0 && sawBody) break;
+        if (depth == 0 && check(TokenType::RIGHT_BRACE)) break; // malformed: the end of the class
+        if (check(TokenType::LEFT_BRACE) && depth == 0) sawBody = true;
+        skipToken(peek(), depth);
+        advance();
+        if (sawBody && depth == 0) break;
+    }
 }
 
 void Compiler::staticMethod() {
@@ -233,16 +317,29 @@ void Compiler::staticMethod() {
     emitConstantOp(OpCode::OP_STATIC_METHOD, nameConstant);
 }
 
-void Compiler::method(bool getter, std::unordered_map<std::string, bool>& instanceNames) {
-    consume(TokenType::IDENTIFIER, getter ? "Expect getter name." : "Expect method name.");
+void Compiler::method(bool getter, bool setter, std::unordered_map<std::string, bool>& instanceNames, std::unordered_set<std::string>& setterNames) {
+    consume(TokenType::IDENTIFIER, getter ? "Expect getter name." : setter ? "Expect setter name." : "Expect method name.");
     Token name = previous();
     size_t nameConstant = identifierConstant(name);
 
+    if (setter) {
+        // exactly one plain parameter, as in the tree-walker (which looks at the parsed parameter list): not none, two, a default or a rest
+        bool onePlainParameter = check(TokenType::LEFT_PAREN) && checkAhead(1, TokenType::IDENTIFIER) && checkAhead(2, TokenType::RIGHT_PAREN);
+        if (!onePlainParameter) errorAt(name, "A setter must have exactly one parameter.");
+        if (name.lexeme == "init") errorAt(name, "A setter can't be named 'init'.");
+        auto seenSetter = instanceNames.find(name.lexeme);
+        if (seenSetter != instanceNames.end() && !seenSetter->second) errorAt(name, "A class can't have both a setter and a method named '" + name.lexeme + "'.");
+        setterNames.insert(name.lexeme); // repeating a setter is allowed (the later one wins), like a method
+        functionBody(name.lexeme, FunctionType::METHOD, "setter"); // leaves the new closure on the stack
+        emitConstantOp(OpCode::OP_SETTER, nameConstant);
+        return;
+    }
     auto seen = instanceNames.find(name.lexeme);
     if (seen != instanceNames.end() && seen->second != getter) {
         // repeating a name within one kind is allowed (the later one wins); a getter and a method sharing a name is not
         errorAt(name, "A class can't have both a getter and a method named '" + name.lexeme + "'.");
     }
+    if (!getter && setterNames.count(name.lexeme)) errorAt(name, "A class can't have both a setter and a method named '" + name.lexeme + "'.");
     instanceNames[name.lexeme] = getter;
 
     if (getter) {
@@ -420,6 +517,8 @@ void Compiler::statement() {
         switchStatement();
     } else if (match(TokenType::WHILE)) {
         whileStatement();
+    } else if (match(TokenType::DO)) {
+        doWhileStatement();
     } else if (match(TokenType::FOR)) {
         forStatement();
     } else if (match(TokenType::BREAK)) {
@@ -612,6 +711,35 @@ void Compiler::whileStatement() {
     emitByte(OpCode::OP_POP); // discard the (falsey) condition that caused the loop to exit
 
     // `break` lands here: after the condition has been discarded, because a break happens inside the body, where the condition was already popped.
+    for (size_t breakJump : loop.breakJumps) patchJump(breakJump);
+}
+
+void Compiler::doWhileStatement() {
+    size_t bodyStart = currentChunk().code.size();
+
+    LoopInfo info{current_().scopeDepth, 0, {}, current_().tryDepth};
+    info.forwardContinue = true;
+    current_().loops.push_back(std::move(info));
+    statement();
+    LoopInfo loop = std::move(current_().loops.back()); // by value: compiling the body may have grown functionStack, so no reference is held across it
+    current_().loops.pop_back();
+
+    for (size_t continueJump : loop.continueJumps) patchJump(continueJump); // `continue` lands on the condition check
+
+    consume(TokenType::WHILE, "Expect 'while' after the body of a do-while loop.");
+    consume(TokenType::LEFT_PAREN, "Expect '(' after 'while'.");
+    expression();
+    consume(TokenType::RIGHT_PAREN, "Expect ')' after while condition.");
+    consume(TokenType::SEMICOLON, "Expect ';' after do-while condition.");
+
+    size_t exitJump = emitJump(OpCode::OP_JUMP_IF_FALSE);
+    emitByte(OpCode::OP_POP); // the (truthy) condition
+    emitLoop(bodyStart);      // run the body again
+
+    patchJump(exitJump);
+    emitByte(OpCode::OP_POP); // the (falsey) condition that ended the loop
+
+    // `break` lands here: a break happens inside the body, where there is no condition on the stack
     for (size_t breakJump : loop.breakJumps) patchJump(breakJump);
 }
 
@@ -1638,7 +1766,7 @@ void Compiler::continueStatement() {
     Token keyword = previous();
     consume(TokenType::SEMICOLON, "Expect ';' after 'continue'.");
     // `continue` belongs to the innermost LOOP: a switch in between is skipped over (and exited, popping its subject).
-    const LoopInfo* target = nullptr;
+    LoopInfo* target = nullptr;
     for (size_t i = current_().loops.size(); i-- > 0;) {
         if (!current_().loops[i].isSwitch) {
             target = &current_().loops[i];
@@ -1650,7 +1778,11 @@ void Compiler::continueStatement() {
         return;
     }
     emitExit(target->scopeDepth, target->tryDepth, ExitMode::JUMP);
-    emitLoop(target->continueTarget);
+    if (target->forwardContinue) {
+        target->continueJumps.push_back(emitJump(OpCode::OP_JUMP)); // a do-while's condition is still ahead
+    } else {
+        emitLoop(target->continueTarget);
+    }
 }
 
 size_t Compiler::emitJump(OpCode jumpOp) {

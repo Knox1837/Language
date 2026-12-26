@@ -4,6 +4,7 @@
 #include <string>
 #include <memory>
 #include <unordered_map>
+#include <unordered_set>
 #include "../lexer/token.h"
 #include "chunk.h"
 #include "vm_function.h"
@@ -30,6 +31,8 @@ struct LoopInfo {
     size_t continueTarget;             // where `continue` jumps back to: the condition for a while loop, the increment clause for a for loop that has one
     std::vector<size_t> breakJumps;    // forward jumps emitted by `break`, patched to land just after the loop
     int tryDepth = 0;                  // how many try bodies were open when the loop began: a break/continue inside the body unregisters the handlers of every try it leaves (those deeper than this)
+    bool forwardContinue = false;      // a do-while loop: its condition comes AFTER the body, so `continue` can't jump back to a known place; it jumps forward (continueJumps), to the condition
+    std::vector<size_t> continueJumps; // those forward jumps, patched to land on the condition check
     bool isSwitch = false;             // this entry is a switch, not a loop: `break` targets it, `continue` skips past it to the enclosing loop (continueTarget is unused)
 };
 
@@ -58,7 +61,7 @@ struct FunctionState {
 class Compiler {
 public:
     // Compiles `source` into a top-level VMFunction (name "<script>", arity 0) and returns it, or nullptr on a syntax error (with messages already printed to stderr)  mirroring the tree-walker's parser reporting to stderr and continuing rather than throwing, so one bad line doesn't stop the whole compile.
-    std::shared_ptr<VMFunction> compile(const std::string& source);
+    std::shared_ptr<VMFunction> compile(const std::string& source, bool internalNames = false); // internalNames: the source may use `$name` hidden builtins (only the prelude does)
 
 private:
     std::vector<Token> tokens;
@@ -114,8 +117,12 @@ private:
     void functionDeclaration();
     void classDeclaration();
     void importDeclaration(); // import "path" as name;  ->  OP_IMPORT, then the alias is defined like a `var`
+    void staticField(std::unordered_set<std::string>& fieldNames, const std::unordered_set<std::string>& staticMethodNames); // `static` already consumed: name ["=" expression] ";", then OP_STATIC_FIELD
+    void skipStaticField();   // pass 1 of a class body: steps over a static field (it is compiled in pass 2, after every method)
+    void skipClassMember();   // pass 2: steps over a method, getter, setter or static method
+    void doWhileStatement();  // `do` already consumed: statement "while" "(" expression ")" ";"
     void staticMethod(); // `static` already consumed: name "(" params ")" "{" body "}", then OP_STATIC_METHOD
-    void method(bool getter, std::unordered_map<std::string, bool>& instanceNames); // one method inside a class body (`get` already consumed when `getter`): name "(" params ")" "{" body "}", then OP_METHOD. `instanceNames` holds the method and getter names declared so far in this class (name -> is a getter): a name can't be both
+    void method(bool getter, bool setter, std::unordered_map<std::string, bool>& instanceNames, std::unordered_set<std::string>& setterNames); // one method inside a class body (`get` already consumed when `getter`): name "(" params ")" "{" body "}", then OP_METHOD. `instanceNames` holds the method and getter names declared so far in this class (name -> is a getter): a name can't be both
     void functionBody(const std::string& name, FunctionType type = FunctionType::FUNCTION, const std::string& kind = "function", bool anonymous = false); // parses "(" params ")" "{" body "}" into a NEW FunctionState; `kind` only words the error messages, and `anonymous` (a function expression) words the missing-"(" message
     void emitReturn();  // the implicit return at the end of a body: `this` for an initializer, nil for everything else
     void statement();

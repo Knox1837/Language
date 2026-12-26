@@ -29,7 +29,7 @@ VM::VM() {
 // Defines Error and its subclasses by running the prelude (mylang source, see util/error_classes.h) as a script in the main module, then remembers the classes by name.
 void VM::installErrorClasses() {
     Compiler compiler;
-    std::shared_ptr<VMFunction> script = compiler.compile(errorPreludeSource());
+    std::shared_ptr<VMFunction> script = compiler.compile(errorPreludeSource(), true);
     auto closure = std::make_shared<VMClosure>();
     closure->function = script;
     closure->module = mainModule.get();
@@ -41,14 +41,12 @@ void VM::installErrorClasses() {
     for (const char* name : kPreludeClassNames) {
         errorClasses[name] = asVMClass(mainModule->globals.at(name));
     }
-    errorClasses.at("Error")->isErrorBase = true;
-    errorClasses.at("Set")->isSetBase = true;
 }
 
 namespace {
 VM* activeVM = nullptr;
 
-// "Expected 2 arguments but got 1.", or for a native with optional arguments, "Expected 1 or 2 arguments but got 3."
+// "Expected 2 arguments but got 1.", or for a native with optional arguments, "Expected 1 or 2 arguments but got 3."; "Expected 1 argument but got 0." for exactly one
 constexpr int kUnlimitedArity = 1 << 30; // the maxArity of a function with a rest parameter
 
 std::string arityMessage(int minArity, int maxArity, int got) {
@@ -60,7 +58,8 @@ std::string arityMessage(int minArity, int maxArity, int got) {
         if (maxArity == minArity + 1) msg << " or " << maxArity;
         else if (maxArity > minArity + 1) msg << " to " << maxArity;
     }
-    msg << " arguments but got " << got << ".";
+    // exactly one (or at least one) is "argument", not "arguments"
+    msg << (minArity == 1 && (maxArity == 1 || maxArity >= kUnlimitedArity) ? " argument" : " arguments") << " but got " << got << ".";
     return msg.str();
 }
 } // namespace
@@ -457,7 +456,7 @@ InterpretResult VM::runLoop(size_t baseFrames) {
                 switch (next) {
                     case OpCode::OP_CONSTANT: case OpCode::OP_DEFINE_GLOBAL: case OpCode::OP_GET_GLOBAL: case OpCode::OP_SET_GLOBAL:
                     case OpCode::OP_CLOSURE: case OpCode::OP_GET_PROPERTY: case OpCode::OP_SET_PROPERTY: case OpCode::OP_CLASS:
-                    case OpCode::OP_METHOD: case OpCode::OP_STATIC_METHOD: case OpCode::OP_GET_SUPER: case OpCode::OP_IMPORT:
+                    case OpCode::OP_METHOD: case OpCode::OP_STATIC_METHOD: case OpCode::OP_SETTER: case OpCode::OP_STATIC_FIELD: case OpCode::OP_GET_SUPER: case OpCode::OP_IMPORT:
                         wideOperand = true;
                         break;
                     default:
@@ -1077,6 +1076,8 @@ InterpretResult VM::runLoop(size_t baseFrames) {
                     if (!method) {
                         if (instance->klass->findStaticMethod(name)) {
                             runtimeError("Can't access static method '" + name + "' through an instance; use " + instance->klass->name + "." + name + ".");
+                        } else if (instance->klass->findStaticFieldOwner(name)) {
+                            runtimeError("Can't access static field '" + name + "' through an instance; use " + instance->klass->name + "." + name + ".");
                         } else {
                             runtimeError("Undefined property '" + name + "'.");
                         }
@@ -1092,7 +1093,11 @@ InterpretResult VM::runLoop(size_t baseFrames) {
                     break;
                 }
                 if (isVMClass(object)) {
-                    // Class.name reads a static method: the closure itself, called with no receiver.
+                    // Class.name reads a static field, or else a static method: the closure itself, called with no receiver.
+                    if (VMClass* owner = asVMClass(object)->findStaticFieldOwner(name)) {
+                        push(owner->staticFields.at(name));
+                        break;
+                    }
                     auto method = asVMClass(object)->findStaticMethod(name);
                     if (!method) {
                         runtimeError("Undefined static method '" + name + "'.");
@@ -1211,6 +1216,20 @@ InterpretResult VM::runLoop(size_t baseFrames) {
                 pop();
                 break;
             }
+            case OpCode::OP_SETTER: {
+                std::string name = asVMString(readConstant());
+                // [.. class closure]
+                asVMClass(peekStack(1))->setters[name] = asVMClosure(peekStack(0));
+                pop();
+                break;
+            }
+            case OpCode::OP_STATIC_FIELD: {
+                std::string name = asVMString(readConstant());
+                // [.. class value]
+                asVMClass(peekStack(1))->staticFields[name] = peekStack(0);
+                pop();
+                break;
+            }
             case OpCode::OP_GET_SUPER: {
                 std::string name = asVMString(readConstant());
                 VMValue superclass = pop();
@@ -1230,7 +1249,7 @@ InterpretResult VM::runLoop(size_t baseFrames) {
                 break;
             }
             case OpCode::OP_CHECK_FIELDS: {
-                if (!isVMInstance(peekStack(0))) {
+                if (!isVMInstance(peekStack(0)) && !isVMClass(peekStack(0))) { // (a class has static fields)
                     runtimeError("Only instances have fields.");
                     return InterpretResult::RUNTIME_ERROR;
                 }
@@ -1240,11 +1259,29 @@ InterpretResult VM::runLoop(size_t baseFrames) {
                 std::string name = asVMString(readConstant());
                 VMValue value = pop();
                 VMValue object = pop();
+                if (isVMClass(object)) {
+                    // Name.field = value: assigns a static field the class (or a superclass) declared; a class can't get new ones by assignment
+                    VMClass* owner = asVMClass(object)->findStaticFieldOwner(name);
+                    if (!owner) {
+                        runtimeError("Undefined static field '" + name + "'.");
+                        return InterpretResult::RUNTIME_ERROR;
+                    }
+                    owner->staticFields[name] = value;
+                    push(value);
+                    break;
+                }
                 if (!isVMInstance(object)) { // the compiler already emitted OP_CHECK_FIELDS, but this keeps the opcode safe on its own
                     runtimeError("Only instances have fields.");
                     return InterpretResult::RUNTIME_ERROR;
                 }
                 auto instance = asVMInstance(object);
+                if (auto setter = instance->klass->findSetter(name)) {
+                    // obj.name = value runs `set name(value)`; the assignment itself still evaluates to the value (the setter's return value is dropped)
+                    VMValue ignored;
+                    if (!callFunction(VMValue{std::make_shared<VMBoundMethod>(object, setter)}, {value}, ignored)) return InterpretResult::RUNTIME_ERROR;
+                    push(value);
+                    break;
+                }
                 auto existing = instance->fields.find(name);
                 if (existing != instance->fields.end()) {
                     existing->second = value; // an existing field: nothing to check (a getter's name can never have become a field)
