@@ -707,6 +707,28 @@ InterpretResult VM::runLoop(size_t baseFrames) {
                 asVMArray(peekStack(0))->elements.push_back(std::move(value));
                 break;
             }
+            case OpCode::OP_MAP_PUT: {
+                VMValue value = pop();
+                VMValue key = pop();
+                KeyCheck check = checkKey(key);
+                if (check != KeyCheck::OK) {
+                    runtimeError(keyProblem(check));
+                    return InterpretResult::RUNTIME_ERROR;
+                }
+                putKey(asVMMap(peekStack(0))->entries, key, std::move(value));
+                break;
+            }
+            case OpCode::OP_MAP_EXTEND: {
+                VMValue other = pop();
+                if (!isVMMap(other)) {
+                    runtimeError("Can only spread maps.");
+                    return InterpretResult::RUNTIME_ERROR;
+                }
+                auto source = asVMMap(other);
+                auto& target = asVMMap(peekStack(0))->entries;
+                for (const auto& entry : source->entries) target[entry.first] = entry.second;
+                break;
+            }
             case OpCode::OP_ARRAY_EXTEND: {
                 VMValue other = pop();
                 if (!isVMArray(other)) {

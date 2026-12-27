@@ -1200,8 +1200,39 @@ uint8_t Compiler::argumentList(bool& hasSpread) {
     return count;
 }
 
+bool Compiler::literalHasSpread() const {
+    int depth = 0;
+    for (size_t i = static_cast<size_t>(current); i < tokens.size(); i++) {
+        switch (tokens[i].type) {
+            case TokenType::LEFT_PAREN: case TokenType::LEFT_BRACKET: case TokenType::LEFT_BRACE: depth++; break;
+            case TokenType::RIGHT_PAREN: case TokenType::RIGHT_BRACKET: case TokenType::RIGHT_BRACE:
+                if (depth == 0) return false; // the literal's own closing bracket
+                depth--;
+                break;
+            case TokenType::ELLIPSIS: if (depth == 0) return true; break;
+            case TokenType::END_OF_FILE: return false;
+            default: break;
+        }
+    }
+    return false;
+}
+
 void Compiler::arrayLiteral(bool) {
-    // The "[" is already consumed. Each element's value is left on the stack; OP_ARRAY then gathers them into one array.
+    // The "[" is already consumed.
+    if (literalHasSpread()) {
+        // A literal with a spread is built one element at a time: an empty array first, then each element is appended (OP_ARRAY_APPEND) or, for `...xs`, all of xs is (OP_ARRAY_EXTEND, emitted right after the expression so a bad spread is reported on its last line, as in the tree-walker).
+        emitByte(OpCode::OP_ARRAY);
+        emitByte(0);
+        emitByte(0);
+        do {
+            bool spread = match(TokenType::ELLIPSIS);
+            expression();
+            emitByte(spread ? OpCode::OP_ARRAY_EXTEND : OpCode::OP_ARRAY_APPEND);
+        } while (match(TokenType::COMMA));
+        consume(TokenType::RIGHT_BRACKET, "Expect ']' after array elements.");
+        return;
+    }
+    // Each element's value is left on the stack; OP_ARRAY then gathers them into one array.
     int count = 0;
     if (!check(TokenType::RIGHT_BRACKET)) {
         do {
@@ -1219,7 +1250,27 @@ void Compiler::arrayLiteral(bool) {
 }
 
 void Compiler::mapLiteral(bool) {
-    // The "{" is already consumed. Each key is an expression (usually a string literal); each entry leaves its key, then its value, on the stack, and OP_MAP gathers them all and checks the keys.
+    // The "{" is already consumed.
+    if (literalHasSpread()) {
+        // A literal with a spread is built one entry at a time: an empty map first, then each entry is added with its key checked (OP_MAP_PUT, right after the value) or, for `...m`, all of m is (OP_MAP_EXTEND, right after the expression); a later entry wins over an earlier one with the same key. The tree-walker does the same.
+        emitByte(OpCode::OP_MAP);
+        emitByte(0);
+        emitByte(0);
+        do {
+            if (match(TokenType::ELLIPSIS)) {
+                expression();
+                emitByte(OpCode::OP_MAP_EXTEND);
+            } else {
+                expression();
+                consume(TokenType::COLON, "Expect ':' after map key.");
+                expression();
+                emitByte(OpCode::OP_MAP_PUT);
+            }
+        } while (match(TokenType::COMMA));
+        consume(TokenType::RIGHT_BRACE, "Expect '}' after map entries.");
+        return;
+    }
+    // Each key is an expression (usually a string literal); each entry leaves its key, then its value, on the stack, and OP_MAP gathers them all and checks the keys.
     int count = 0;
     if (!check(TokenType::RIGHT_BRACE)) {
         do {
