@@ -842,13 +842,43 @@ void Interpreter::visitSuperExpr(Super& expr) {
 void Interpreter::visitArrayLiteralExpr(ArrayLiteral& expr) {
     auto array = std::make_shared<ArrayObject>();
     array->elements.reserve(expr.elements.size());
-    for (auto& elementExpr : expr.elements) {
-        array->elements.push_back(evaluate(*elementExpr));
+    for (size_t i = 0; i < expr.elements.size(); i++) {
+        Value element = evaluate(*expr.elements[i]);
+        if (expr.isSpread.empty() || !expr.isSpread[i]) {
+            array->elements.push_back(std::move(element));
+            continue;
+        }
+        // `...xs` adds the elements of the array xs (as they are now), in place
+        auto* source = std::get_if<std::shared_ptr<ArrayObject>>(&element);
+        if (!source) throw RuntimeError(expr.spreadEnd[i], "Can only spread arrays.");
+        array->elements.insert(array->elements.end(), (*source)->elements.begin(), (*source)->elements.end());
     }
     result = array;
 }
 
 void Interpreter::visitMapLiteralExpr(MapLiteral& expr) {
+    if (!expr.isSpread.empty()) {
+        // A literal with a spread is built one entry at a time, left to right: a plain entry is checked and added once its value is evaluated, `...m` adds every entry of the map m (as it is now). A later entry wins over an earlier one with the same key. (The VM does the same with OP_MAP_PUT / OP_MAP_EXTEND.)
+        auto map = std::make_shared<MapObject>();
+        for (size_t i = 0; i < expr.entries.size(); i++) {
+            auto& [keyExpr, valueExpr] = expr.entries[i];
+            if (expr.isSpread[i]) {
+                Value other = evaluate(*valueExpr);
+                auto* source = std::get_if<std::shared_ptr<MapObject>>(&other);
+                if (!source) throw RuntimeError(expr.entryEnd[i], "Can only spread maps.");
+                for (const auto& entry : (*source)->entries) map->entries[entry.first] = entry.second;
+                continue;
+            }
+            Value key = evaluate(*keyExpr);
+            Value value = evaluate(*valueExpr);
+            KeyCheck check = checkKey(key);
+            if (check != KeyCheck::OK) throw RuntimeError(expr.entryEnd[i], keyProblem(check));
+            putKey(map->entries, key, std::move(value));
+        }
+        result = map;
+        return;
+    }
+
     // Evaluate every key and value first, in source order, and only then check the keys and insert: the same order of events as the VM, whose OP_MAP runs after all of them are on the stack. A repeated key keeps its LAST value.
     std::vector<std::pair<Value, Value>> evaluated;
     for (auto& [keyExpr, valueExpr] : expr.entries) {
