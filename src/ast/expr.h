@@ -185,6 +185,9 @@ struct Super : Expr {
 // [expr1, expr2, ...] - an array literal
 struct ArrayLiteral : Expr {
     std::vector<ExprPtr> elements;
+    // Spread elements, `[a, ...xs]`: when any element is a spread, `isSpread` has one entry per element (true for `...expr`, whose `elements` entry is the expression after the dots) and `spreadEnd` has the same number of entries, holding the last token of each element (the line a "Can only spread arrays." error reports). Both are empty for an ordinary literal (set by the parser after construction).
+    std::vector<bool> isSpread;
+    std::vector<Token> spreadEnd;
     explicit ArrayLiteral(std::vector<ExprPtr> elements) : elements(std::move(elements)) {}
     void accept(ExprVisitor& visitor) override { visitor.visitArrayLiteralExpr(*this); }
 };
@@ -225,6 +228,9 @@ struct IndexSet : Expr {
 // {key1: expr1, key2: expr2, ...}: a map literal. Each key is an expression, evaluated like any other: a string, number or boolean once evaluated 
 struct MapLiteral : Expr {
     std::vector<std::pair<ExprPtr, ExprPtr>> entries; // (key, value)
+    // Spread entries, `{...m, "k": v}`: when any entry is a spread, `isSpread` has one entry per entry (true for `...expr`, whose pair is (nullptr, the expression after the dots)) and `entryEnd` has the same number, holding the last token of each entry (the line a "Can only spread maps." or bad-key error reports). Both are empty for an ordinary literal (set by the parser after construction). A literal with a spread is built one entry at a time, left to right, each key checked as it is added.
+    std::vector<bool> isSpread;
+    std::vector<Token> entryEnd;
     Token closeBrace; // the "}": where a bad key is reported (the VM reports it on the same line, since its OP_MAP is emitted after the "}")
     MapLiteral(std::vector<std::pair<ExprPtr, ExprPtr>> entries, Token closeBrace)
         : entries(std::move(entries)), closeBrace(std::move(closeBrace)) {}

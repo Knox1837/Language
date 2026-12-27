@@ -95,8 +95,8 @@ void ASTPrinter::visitSuperExpr(Super& expr) {
 void ASTPrinter::visitArrayLiteralExpr(ArrayLiteral& expr) {
     std::ostringstream out;
     out << "(array";
-    for (auto& e : expr.elements) {
-        out << " " << print(*e);
+    for (size_t i = 0; i < expr.elements.size(); i++) {
+        out << " " << (!expr.isSpread.empty() && expr.isSpread[i] ? "..." : "") << print(*expr.elements[i]);
     }
     out << ")";
     result = out.str();
@@ -121,8 +121,10 @@ void ASTPrinter::visitIndexSetExpr(IndexSet& expr) {
 void ASTPrinter::visitMapLiteralExpr(MapLiteral& expr) {
     std::ostringstream out;
     out << "(map";
-    for (auto& [keyExpr, valueExpr] : expr.entries) {
-        out << " " << print(*keyExpr) << ":" << print(*valueExpr);
+    for (size_t i = 0; i < expr.entries.size(); i++) {
+        auto& [keyExpr, valueExpr] = expr.entries[i];
+        if (!expr.isSpread.empty() && expr.isSpread[i]) out << " ..." << print(*valueExpr);
+        else out << " " << print(*keyExpr) << ":" << print(*valueExpr);
     }
     out << ")";
     result = out.str();

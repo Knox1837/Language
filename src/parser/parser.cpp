@@ -803,28 +803,56 @@ ExprPtr Parser::primary() {
 
     if (match({TokenType::LEFT_BRACKET})) {
         std::vector<ExprPtr> elements;
+        std::vector<bool> isSpread;
+        std::vector<Token> spreadEnd;
+        bool anySpread = false;
         if (!check(TokenType::RIGHT_BRACKET)) {
             do {
+                bool spread = match({TokenType::ELLIPSIS}); // `...xs`: the elements of the array xs, in place
                 elements.push_back(expression());
+                isSpread.push_back(spread);
+                spreadEnd.push_back(previous());
+                anySpread = anySpread || spread;
             } while (match({TokenType::COMMA}));
         }
         consume(TokenType::RIGHT_BRACKET, "Expect ']' after array elements.");
-        return std::make_unique<ArrayLiteral>(std::move(elements));
+        auto literal = std::make_unique<ArrayLiteral>(std::move(elements));
+        if (anySpread) {
+            literal->isSpread = std::move(isSpread);
+            literal->spreadEnd = std::move(spreadEnd);
+        }
+        return literal;
     }
 
     // Map literal: {"key": expr, "key2": expr2, ...}. Only reachable from within expression parsing (this is primary(), not statement()) so it never conflicts with "{" starting a block: that decision is already made one level up, in statement().
     if (match({TokenType::LEFT_BRACE})) {
         std::vector<std::pair<ExprPtr, ExprPtr>> entries;
+        std::vector<bool> isSpread;
+        std::vector<Token> entryEnd;
+        bool anySpread = false;
         if (!check(TokenType::RIGHT_BRACE)) {
             do {
-                ExprPtr keyExpr = expression();
-                consume(TokenType::COLON, "Expect ':' after map key.");
-                ExprPtr valueExpr = expression();
-                entries.emplace_back(std::move(keyExpr), std::move(valueExpr));
+                if (match({TokenType::ELLIPSIS})) { // `...m`: the entries of the map m, in place
+                    entries.emplace_back(nullptr, expression());
+                    isSpread.push_back(true);
+                    anySpread = true;
+                } else {
+                    ExprPtr keyExpr = expression();
+                    consume(TokenType::COLON, "Expect ':' after map key.");
+                    ExprPtr valueExpr = expression();
+                    entries.emplace_back(std::move(keyExpr), std::move(valueExpr));
+                    isSpread.push_back(false);
+                }
+                entryEnd.push_back(previous());
             } while (match({TokenType::COMMA}));
         }
         Token closeBrace = consume(TokenType::RIGHT_BRACE, "Expect '}' after map entries.");
-        return std::make_unique<MapLiteral>(std::move(entries), std::move(closeBrace));
+        auto literal = std::make_unique<MapLiteral>(std::move(entries), std::move(closeBrace));
+        if (anySpread) {
+            literal->isSpread = std::move(isSpread);
+            literal->entryEnd = std::move(entryEnd);
+        }
+        return literal;
     }
 
     throw error(peek(), "Expect expression.");
