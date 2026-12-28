@@ -2144,3 +2144,21 @@ Four small built-ins. `type()` already gives a value's type name, so no `typeof`
 - Tests: `do_while`, `err_do_without_while`, `err_do_while_semicolon`, `setters`, `err_setter_params`, `err_setter_conflicts`,
   `static_fields`, `err_static_field_conflicts`, `err_static_field_semicolon`, `err_static_field_this`, `classname_error_set`,
   `err_throw_error_tostring`.
+
+
+## Spread in array and map literals
+
+- **AST.** `ArrayLiteral` has `isSpread` / `spreadEnd`, `MapLiteral` has `isSpread` / `entryEnd`, parallel to the elements/entries and
+  filled only when some element is a spread (an ordinary literal leaves them empty, so nothing else about it changes). A spread map
+  entry is the pair `(nullptr, expression)`. `entryEnd` is the last token of each entry: the line of a bad key or of "Can only spread
+  maps.". `ASTPrinter` prints `...expr`.
+- **Tree-walker.** `visitArrayLiteralExpr` appends or extends element by element. `visitMapLiteralExpr` has a separate branch for a
+  literal with a spread: entries are evaluated, checked (`checkKey`) and added one at a time, so a later entry wins. The ordinary
+  literal keeps its old order of events (evaluate everything, then check keys).
+- **VM.** `Compiler::literalHasSpread()` looks ahead from the opening bracket to its closing one for a `...` at depth 0. If there is one
+  the literal is built one element at a time instead of by `OP_ARRAY n` / `OP_MAP n`: an empty `OP_ARRAY 0` / `OP_MAP 0`, then per
+  element `OP_ARRAY_APPEND` or `OP_ARRAY_EXTEND` (already there for spread calls) and per map entry the new `OP_MAP_PUT` (key and value on
+  the stack, key checked like `OP_MAP`) or `OP_MAP_EXTEND` (`Can only spread maps.`). The operand-free opcodes are emitted right after the
+  expression, so errors are reported on the same line as in the tree-walker. Looking ahead (rather than gathering at the first `...`, as a
+  spread call does) means the plain entries before a spread are also added one at a time, so both engines check keys in the same order.
+- Tests: `spread_literals`, `err_spread_array_literal`, `err_spread_map_literal`.

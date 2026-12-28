@@ -272,8 +272,10 @@ call        -> primary ( "(" arguments? ")" | "." IDENTIFIER | "[" expression "]
 arguments   -> expression ( "," expression )*
 primary     -> NUMBER | STRING | "true" | "false" | "nil" | "this"
              | "(" expression ")" | IDENTIFIER | "super" "." IDENTIFIER | funExpr
-             | "[" ( expression ( "," expression )* )? "]"
-             | "{" ( STRING ":" expression ( "," STRING ":" expression )* )? "}"
+             | "[" ( element ( "," element )* )? "]"
+             | "{" ( entry ( "," entry )* )? "}"
+element     -> "..." expression | expression
+entry       -> "..." expression | expression ":" expression
 ```
 
 ## Scoping
@@ -641,9 +643,42 @@ print apply(add3, 1, 2, 3);     // 6
   once, at its place in the list, and its elements are copied when it is
   evaluated, so the callee changing the array does not affect the arguments it
   already received.
-- **There is no spread outside a call:** `[...xs]` and `{...m}` are still
-  syntax errors. A spread argument counts as one of the 255 allowed argument
-  expressions; the array itself can be any length.
+- **A spread argument counts as one of the 255 allowed argument
+  expressions;** the array itself can be any length. A spread also works inside
+  array and map literals (next section).
+
+## Spread in array and map literals
+
+`...` also works inside `[ ]` and `{ }` literals, to copy the elements of an array
+or the entries of a map into the new one, in place:
+
+```
+var a = [1, 2];
+var b = [3, 4];
+print [0, ...a, 99, ...b];          // [0, 1, 2, 99, 3, 4]
+print [...a, ...a];                 // [1, 2, 1, 2]
+
+var defaults = {"color": "red", "size": 1};
+var custom = {...defaults, "size": 3, "bold": true};   // size is overridden
+print custom;                       // {"bold": true, "color": red, "size": 3}
+```
+
+- **Arrays are spread into arrays, maps into maps.** Anything else is the runtime error
+  `Can only spread arrays.` (in `[...]` and calls) or `Can only spread maps.` (in `{...}`), kind
+  `"type"`, which a `try` can catch. A string is not spread into an array, and an array is not
+  spread into a map.
+- **The result is a new array or map;** the elements themselves are shared, not copied
+  (`[...nested]` has the same inner arrays as `nested`).
+- **Later entries win:** in a map, a key that appears more than once keeps its last value, whether
+  it came from a spread or a plain entry, so `{...defaults, "size": 3}` overrides and
+  `{"size": 3, ...defaults}` is overridden.
+- **Evaluation order is left to right,** each element or entry once. A spread copies what the
+  array or map holds at that moment.
+- **A literal with a spread checks each map key as it goes:** a bad key (`Map keys must be
+  strings, numbers or booleans.`) is reported when its entry is reached. An ordinary literal checks
+  after all its entries are evaluated, as before.
+- **Not allowed:** a spread elsewhere (`x = ...a;`) is still a syntax error; `...` only starts an
+  element, an entry or a call argument. The spread belongs to the innermost literal around it.
 
 ## Recursion limit
 
@@ -1612,7 +1647,7 @@ print s.union(Set([9]));          // Set{2, 3, 4, 9}
 
 | Kind | What went wrong | Examples |
 |---|---|---|
-| `"type"` | a value of the wrong type | `jsonStringify(print)`, `Set([[1]])`, `1 + "a"`, `-"a"`, spreading a non-array (`f(...5)`), `len(5)`, calling a number, `[1]["a"]`, `for (var x in 42)`, `nil[0]`, `s[0] = "x"` on a string |
+| `"type"` | a value of the wrong type | `jsonStringify(print)`, `Set([[1]])`, `1 + "a"`, `-"a"`, spreading a non-array (`f(...5)`, `[...5]`) or a non-map (`{...[1]}`), `len(5)`, calling a number, `[1]["a"]`, `for (var x in 42)`, `nil[0]`, `s[0] = "x"` on a string |
 | `"value"` | the right type, but a value the operation can't accept | `jsonParse("[1,")`, `jsonStringify(1, 99)`, `1 / 0`, `1 % 0`, `sqrt(-1)`, `randomInt(5, 1)`, `split(s, "")`, `replace(s, "", x)`, a NaN map key, `range(0, 5, 0)`, `chr(-1)`, `ord("ab")` |
 | `"range"` | a position that does not exist | `[1, 2][5]`, `"abc"[9]`, `pop([])`, `exit(3000000000)` |
 | `"key"` | a map key that is not there | `{"a": 1}["b"]` |
