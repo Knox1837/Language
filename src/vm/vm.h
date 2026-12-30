@@ -41,6 +41,9 @@ public:
     // Raises `value` as a runtime error from inside a native (error(value) is one): the native then returns false, and the error is delivered to the innermost `try`, or printed if there is none.
     void raiseError(const VMValue& value);
 
+    // A new instance of the built-in error class `className` (AssertionError, ...) with `message` set: what assert() raises. If there is no such class, the message itself.
+    VMValue makeErrorObject(const std::string& className, const VMValue& message);
+
     // The VM that is currently executing (set for the duration of interpret()). Natives are plain functions with no VM parameter, so they find the VM through this.
     static VM* active();
 
@@ -86,6 +89,8 @@ private:
 
     bool unwindToHandler(size_t baseFrames); // delivers the pending error to the innermost handler this run() may use; false if there is none
     std::vector<TraceEntry> currentTrace() const; // the call stack as it stands, innermost first; the innermost frame's line is the pending error's line
+    // The first time a try receives a thrown error object (an instance of Error), it is told where the error came from: `line` (a number) and `trace` (an array of strings, like info["trace"]), unless it already has a field of that name (set by an earlier catch, or by the class itself). Reads the pending error; called before its frames are popped.
+    void describePendingErrorObject();
     VMValue makeErrorInfo() const;                 // the map {"line": ..., "trace": [...]} handed to a two-variable catch
     void reportUncaughtError();              // prints the pending error and abandons the program, as runtimeError() always used to
 

@@ -192,6 +192,27 @@ void VM::runtimeError(const std::string& message) {
     errorPending = true;
 }
 
+VMValue VM::makeErrorObject(const std::string& className, const VMValue& message) {
+    auto found = errorClasses.find(className);
+    if (found == errorClasses.end()) return message;
+    auto object = std::make_shared<VMInstance>(found->second);
+    object->fields["message"] = message;
+    return VMValue{object};
+}
+
+void VM::describePendingErrorObject() {
+    if (!pendingUser || !isVMInstance(pendingValue)) return;
+    auto instance = asVMInstance(pendingValue);
+    auto base = errorClasses.find("Error");
+    if (base == errorClasses.end() || !instance->klass->isSubclassOf(base->second.get())) return;
+    if (!instance->fields.count("line")) instance->fields["line"] = VMValue{static_cast<double>(pendingLine)};
+    if (!instance->fields.count("trace")) {
+        auto lines = std::make_shared<VMArray>();
+        for (const std::string& text : hasPendingTrace ? pendingTraceLines : formatTrace(currentTrace())) lines->elements.push_back(text);
+        instance->fields["trace"] = VMValue{lines};
+    }
+}
+
 void VM::raiseError(const VMValue& value) {
     pendingUser = true;
     hasPendingTrace = false;
@@ -236,6 +257,8 @@ bool VM::unwindToHandler(size_t baseFrames) {
     if (handlers.empty() || handlers.back().frameCount <= baseFrames) return false;
     TryHandler handler = handlers.back();
     handlers.pop_back();
+
+    describePendingErrorObject(); // before the frames the error passed through are popped below
 
     VMValue info; // built BEFORE the frames the error passed through are popped below
     if (handler.wantsInfo || handler.isFinally) info = makeErrorInfo();
@@ -970,6 +993,12 @@ InterpretResult VM::runLoop(size_t baseFrames) {
                 } else {
                     auto object = std::make_shared<VMInstance>(errorClass);
                     object->fields["message"] = value;
+                    // told where it came from, like a thrown error object (see describePendingErrorObject); `info` has the line and the trace
+                    const auto& infoEntries = asVMMap(info)->entries;
+                    object->fields["line"] = infoEntries.at(MapKey(std::string("line")));
+                    auto traceCopy = std::make_shared<VMArray>(); // its own array: changing e.trace must not change info["trace"]
+                    traceCopy->elements = asVMArray(infoEntries.at(MapKey(std::string("trace"))))->elements;
+                    object->fields["trace"] = VMValue{traceCopy};
                     push(VMValue{object});
                 }
                 break;

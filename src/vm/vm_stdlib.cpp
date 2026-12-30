@@ -848,10 +848,11 @@ static void registerError(Globals& globals) {
 
 // assert, exit, args: see the tree-walker's stdlib.cpp for the behavior; the two engines match.
 static void registerProcess(Globals& globals) {
-    // assert(cond) / assert(cond, message): raises `message` (any value) or "Assertion failed." when `cond` is falsy, exactly like error(value).
+    // assert(cond) / assert(cond, message): raises an AssertionError object (a subclass of Error) whose `message` is the `message` given (any value) or "Assertion failed." when `cond` is falsy, exactly like error(value) raising it.
     auto assertFn = std::make_shared<VMNative>("assert", 1, [](std::vector<VMValue>& args, VMValue&, std::string&) {
         if (isVMTruthy(args[0])) return true;
-        VM::active()->raiseError(args.size() > 1 ? args[1] : VMValue{std::string("Assertion failed.")});
+        VM* vm = VM::active();
+        vm->raiseError(vm->makeErrorObject("AssertionError", args.size() > 1 ? args[1] : VMValue{std::string("Assertion failed.")}));
         return false;
     });
     assertFn->maxArity = 2;
