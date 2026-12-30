@@ -1,5 +1,6 @@
 // stdlib.cpp: single entry point called once from Interpreter's constructor to populate the global environment with every built-in function.
 #include "stdlib.h"
+#include "../interpreter/interpreter.h" // Interpreter::makeErrorObject (assert)
 #include "math_lib.h"
 #include "string_lib.h"
 #include "io_lib.h"
@@ -24,11 +25,11 @@ void registerStdlib(std::shared_ptr<Environment> globals) {
         }
     )});
 
-    // assert(cond) / assert(cond, message): does nothing when `cond` is truthy; otherwise raises `message` (any value, delivered to `catch` unchanged) or "Assertion failed." if none was given. Raised like error(), so an uncaught one reports the line of the call.
-    globals->define("assert", Value{std::make_shared<NativeFunction>("assert", 1, [](Interpreter&, std::vector<Value>& args) -> Value {
+    // assert(cond) / assert(cond, message): does nothing when `cond` is truthy; otherwise raises an AssertionError object (a subclass of Error) whose `message` is the `message` given (any value) or "Assertion failed.". Raised like error(), so an uncaught one reports the line of the call.
+    globals->define("assert", Value{std::make_shared<NativeFunction>("assert", 1, [](Interpreter& interpreter, std::vector<Value>& args) -> Value {
             if (isTruthy(args[0])) return std::monostate{};
             Value reason = args.size() > 1 ? args[1] : Value{std::string("Assertion failed.")};
-            throw makeThrownError(Token(TokenType::IDENTIFIER, "assert", 0), reason);
+            throw makeThrownError(Token(TokenType::IDENTIFIER, "assert", 0), interpreter.makeErrorObject("AssertionError", reason));
         }, 2
     )});
 

@@ -37,6 +37,26 @@ Interpreter::Interpreter(const Interpreter* errorClassesFrom) {
     }
 }
 
+Value Interpreter::makeErrorObject(const std::string& className, Value message) {
+    auto found = errorClasses.find(className);
+    if (found == errorClasses.end()) return message;
+    auto object = std::make_shared<LoxInstance>(found->second);
+    object->setField("message", std::move(message));
+    return Value{object};
+}
+
+void Interpreter::describeErrorObject(const Value& value, int line, const std::vector<TraceEntry>& trace) {
+    auto* instance = std::get_if<std::shared_ptr<LoxInstance>>(&value);
+    auto base = errorClasses.find("Error");
+    if (!instance || base == errorClasses.end() || !(*instance)->getClass()->isSubclassOf(base->second.get())) return;
+    if (!(*instance)->hasField("line")) (*instance)->setField("line", Value{static_cast<double>(line)});
+    if (!(*instance)->hasField("trace")) {
+        auto lines = std::make_shared<ArrayObject>();
+        for (const std::string& text : formatTrace(trace)) lines->elements.push_back(text);
+        (*instance)->setField("trace", Value{lines});
+    }
+}
+
 // Defines Error and its subclasses by running the prelude (mylang source, see util/error_classes.h), then remembers the classes by name.
 void Interpreter::installErrorClasses() {
     Lexer lexer(errorPreludeSource());
@@ -624,10 +644,8 @@ void Interpreter::runTryCatch(TryStmt& stmt) {
     const int errorLine = error.token.line;
 
     // The trace as it stands now, while the frames the error passed through are still on the call stack; they are cut away next, and put back if no clause takes the error.
-    bool needsInfo = false;
-    for (const CatchClause& clause : stmt.catches) if (clause.infoName) needsInfo = true;
-    std::vector<TraceEntry> trace;
-    if (needsInfo) trace = currentTrace(errorLine);
+    // (Always taken: an error object it catches is given its `line` and `trace` from it.)
+    std::vector<TraceEntry> trace = currentTrace(errorLine);
     std::vector<CallInfo> pendingFrames(callStack().begin() + stackDepth, callStack().end());
     callStack().resize(stackDepth);
 
@@ -657,6 +675,7 @@ void Interpreter::runTryCatch(TryStmt& stmt) {
                 bound = Value{object};
             }
         }
+        describeErrorObject(bound, errorLine, trace); // (only an instance of Error is touched)
 
         std::optional<Value> info;
         if (clause.infoName) {

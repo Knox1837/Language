@@ -26,6 +26,7 @@ public:
 
     // Sets a field directly, with no getter check: used to build the error objects for language errors.
     void setField(const std::string& name, Value value) { fields[name] = std::move(value); }
+    bool hasField(const std::string& name) const { return fields.count(name) != 0; }
     std::shared_ptr<LoxClass> getClass() const { return klass; }
 
     // The text of this instance (print, str(), interpolation, join, and inside arrays and maps): what its class's toString() method returns, called with no arguments; or, for a class without one, defaultString().

@@ -8,6 +8,7 @@
 #include "../ast/expr.h"
 #include "../ast/stmt.h"
 #include "environment.h"
+#include "../util/trace.h" // TraceEntry
 #include "value.h"
 #include "lox_class.h"
 #include "lox_instance.h"
@@ -90,6 +91,9 @@ public:
     void visitThrowStmt(ThrowStmt& stmt) override;
     void runTryCatch(TryStmt& stmt); // the try body and the catch, without the finally
 
+    // A new instance of the built-in error class `className` (AssertionError, ...) with `message` set: what assert() raises. If there is no such class, the message itself.
+    Value makeErrorObject(const std::string& className, Value message);
+
 private:
     // `break` and `continue` do not throw: they set this flag, every enclosing block stops executing as soon as it sees the flag set, and the nearest enclosing loop reads it and resets it. (`return` uses an exception because it has to cross function calls; these never leave their function, so a flag is enough and costs nothing when unused.)
     enum class LoopSignal { NONE, BREAK, CONTINUE };
@@ -99,6 +103,8 @@ private:
     std::unordered_map<std::string, std::shared_ptr<LoxClass>> errorClasses;
     std::vector<StmtPtr> preludeStatements; // the prelude's AST, kept alive because the error classes' methods point into it
     void installErrorClasses();
+    // The first time a try catches an error object (an instance of Error), it is told where the error came from: `line` (a number) and `trace` (an array of strings, like info["trace"]), unless it already has a field of that name (set by an earlier catch, or by the class itself).
+    void describeErrorObject(const Value& value, int line, const std::vector<TraceEntry>& trace);
 
     std::shared_ptr<Environment> environment; // current scope; starts as globals
     std::shared_ptr<ModuleLoader> moduleLoader; // shared across the whole import graph, not per-file

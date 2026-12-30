@@ -9,9 +9,9 @@ inline const char* const kErrorClassNames[] = {
     "Error", "TypeError", "ValueError", "RangeError", "KeyError", "NameError", "ArityError", "IOError", "LimitError", "ImportError",
 };
 
-// Every class the prelude defines: the error classes above, then `Set`. Each engine looks all of these up after running the prelude, and an imported file shares them with the importing file.
+// Every class the prelude defines: the error classes above, `AssertionError` (what a failed assert() raises; it is not the kind of any language error), then `Set`. Each engine looks all of these up after running the prelude, and an imported file shares them with the importing file.
 inline const char* const kPreludeClassNames[] = {
-    "Error", "TypeError", "ValueError", "RangeError", "KeyError", "NameError", "ArityError", "IOError", "LimitError", "ImportError", "Set",
+    "Error", "TypeError", "ValueError", "RangeError", "KeyError", "NameError", "ArityError", "IOError", "LimitError", "ImportError", "AssertionError", "Set",
 };
 
 // Which class a typed catch sees a language error as, from its kind (info["kind"]). A thrown value (kind "user") has no class of its own unless it is an instance.
@@ -49,6 +49,7 @@ class ArityError < Error {}
 class IOError < Error {}
 class LimitError < Error {}
 class ImportError < Error {}
+class AssertionError < Error {}
 
 // Set: a collection of distinct strings, numbers and booleans (the things a map can be keyed by), kept in a map. It only uses the methods of maps and arrays, never a global function, so a program's own variable called `keys` or `remove` cannot break it. It prints as Set{1, 2} (the subclass's name for a subclass) through its toString().
 class Set {
