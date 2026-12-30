@@ -1376,7 +1376,7 @@ try {
 | Function | Signature | Notes |
 |---|---|---|
 | `error(value)` | any → (never returns) | raises `value` as a runtime error: see "Error handling" |
-| `assert(cond)` / `assert(cond, message)` | any, optional any → nil | does nothing if `cond` is truthy (not `nil`/`false`); otherwise raises `message` (any value, caught unchanged) or the string `Assertion failed.` if none was given. Raised exactly like `error(value)` |
+| `assert(cond)` / `assert(cond, message)` | any, optional any → nil | does nothing if `cond` is truthy (not `nil`/`false`); otherwise raises an **`AssertionError`** (a subclass of `Error`) whose `message` is `message` (any value) or the string `Assertion failed.` if none was given. It prints as `AssertionError: message`, `catch (e: AssertionError)` and `catch (e: Error)` take it, and it has `line` and `trace` like any error object. Raised like `error(value)`: its kind is `"user"` |
 
 **Program**
 
@@ -1475,7 +1475,8 @@ try {
 `Error` is a built-in class: `Error(message)` makes an object whose `message` field is the
 text (default `""`). It prints as `Error: message`, or just `Error` when the message is
 empty. These subclasses exist too, all of them `< Error`: `TypeError`, `ValueError`,
-`RangeError`, `KeyError`, `NameError`, `ArityError`, `IOError`, `LimitError`, `ImportError`.
+`RangeError`, `KeyError`, `NameError`, `ArityError`, `IOError`, `LimitError`, `ImportError`,
+and `AssertionError`, which is what a failed `assert` raises (see Built-in functions).
 You can subclass any of them like any class (`class ParseError < Error {}`); an uncaught
 `throw ParseError("x")` prints `[line N] Runtime error: ParseError: x`.
 
@@ -1492,6 +1493,28 @@ Any number of catch clauses may follow one `try`; the first one that matches run
 - A typed clause binds an **error object**: for a language error, a new instance of the
   built-in class whose `message` is the error message. An **untyped** `catch (e)` still
   binds the thrown value, or the message string of a language error, as before.
+- **Error objects know where they came from.** The first time a `try` catches an error object
+  (an instance of `Error` or a subclass, whether thrown by the program or made for a language
+  error), it gets two fields: `line`, the line the error was raised on (a number), and `trace`,
+  an array of strings, innermost first, exactly like `info["trace"]`:
+
+  ```
+  def inner() { throw ValueError("bad value"); }
+  def outer() { inner(); }
+  try { outer(); } catch (e: ValueError) {
+      print e.line;       // 1
+      print e.trace;      // [[line 1] in inner(), [line 2] in outer(), [line 3] in script]
+  }
+  ```
+
+  - They are filled in **once**: an object that already has a field called `line` or `trace` (an
+    earlier catch set it, or the class does, as in a `ParseError` with its own `line`) keeps it.
+    So `throw e;` from a catch keeps where the error started, and so does an error that passed
+    through a `finally`. Throwing the *same object* again later keeps its first line too.
+  - `e.trace` is its own array, not the one in `info`. A value that is not an `Error` object
+    (`throw 42;`, a plain class instance, the message string an untyped catch gets for a language
+    error) is left alone.
+  - An error that nothing catches reports the same line and trace on stderr as before.
 - A catch without a type catches every error, so it must be the last clause
   (`A catch without a type catches every error, so it must be the last catch.`).
 - If no clause matches, the error carries on outward unchanged, with its stack trace,
@@ -1656,7 +1679,7 @@ print s.union(Set([9]));          // Set{2, 3, 4, 9}
 | `"io"` | a file or folder operation failed | `readFile("missing.txt")`, writing into a missing folder, `listDir` of a file, `removeDir` of a full folder |
 | `"limit"` | an internal limit was reached | calls nested more than 1000 deep (`def f() { return f(); }`), `range(0, 1e9)` |
 | `"import"` | an import failed | a file that cannot be opened or compiled, a circular import |
-| `"user"` | raised by `error(value)` or `assert`, with any value | `error("boom")`, `error(42)`, `assert(false)` |
+| `"user"` | raised by `error(value)`, `throw` or `assert`, with any value (an `assert` raises an `AssertionError` object) | `error("boom")`, `error(42)`, `assert(false)` |
 | `"other"` | anything else (internal errors) | |
 
 - A `"user"` error stays `"user"` whatever its message says: `error("Division by

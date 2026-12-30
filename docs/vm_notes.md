@@ -2162,3 +2162,19 @@ Four small built-ins. `type()` already gives a value's type name, so no `typeof`
   expression, so errors are reported on the same line as in the tree-walker. Looking ahead (rather than gathering at the first `...`, as a
   spread call does) means the plain entries before a spread are also added one at a time, so both engines check keys in the same order.
 - Tests: `spread_literals`, `err_spread_array_literal`, `err_spread_map_literal`.
+
+
+## assert as AssertionError, line and trace on error objects
+
+- **AssertionError.** A prelude class `AssertionError < Error` (in `kPreludeClassNames`, so each engine finds it after the prelude runs and an
+  imported file shares it). `assert(cond, message)` now builds an instance with `message` set (`Interpreter::makeErrorObject` /
+  `VM::makeErrorObject`; the natives reach them through their `Interpreter&` / `VM::active()`) and raises that like `error(value)`,
+  so its kind is still `"user"`. An uncaught one prints through `Error.toString()`: `AssertionError: message`.
+- **line and trace.** `describeErrorObject` (tree-walker, in `runTryCatch` at the point the clause's value is bound) and
+  `describePendingErrorObject` (VM, in `unwindToHandler` before the frames are popped, so it also happens for the catch-all
+  handler of a try/finally) add `line` and `trace` fields to an instance of `Error`, each only if the object does not have one of that
+  name yet (`LoxInstance::hasField`; the VM looks in `fields`). First catch wins, which is what keeps a rethrown error's origin. For a
+  language error caught by class, the new instance gets them in the same place it gets `message` (the VM copies them out of
+  `info`, the trace into a fresh array). The tree-walker now always computes the trace in `runTryCatch` (it used to do so only for a
+  catch with an info variable), because a typed clause may bind an object that needs it.
+- Tests: `assert_error`, `error_line_trace`, `err_assert_uncaught`, `err_assert_uncaught_default`.
